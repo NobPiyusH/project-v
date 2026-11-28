@@ -30,6 +30,8 @@ P.liquid_flow(pool, behavior="GEOMETRY")
 bpy.ops.mesh.primitive_uv_sphere_add(radius=0.012, location=(0, 0, 0.215))
 P.liquid_flow(bpy.context.object, behavior="GEOMETRY", velocity=(0, 0, -2.5))
 P.slow_motion(0.15)
+# smoother water surface: finer mesh than the grid, plus smoothing
+P._set(dom.modifiers["Fluid"].domain_settings, mesh_scale=2 if RES >= 160 else 1, mesh_smoothen_pos=2, mesh_smoothen_neg=2)
 P.water_material(dom, tint=(0.80, 0.92, 1.0, 1.0))
 
 # Look: dark studio, cool rim light behind the splash, soft key from the front-left.
@@ -37,14 +39,15 @@ w = bpy.data.worlds.new("w")
 sc.world = w
 w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.003, 0.005, 0.012, 1)
-for loc, energy, color, size in (((0, 0.45, 0.25), 60, (0.6, 0.8, 1.0), 0.25), ((-0.35, -0.30, 0.35), 25, (1.0, 0.95, 0.9), 0.4)):
+for loc, energy, color, size in (((0, 0.40, 0.40), 22, (0.6, 0.8, 1.0), 0.35), ((-0.35, -0.30, 0.35), 14, (1.0, 0.95, 0.9), 0.5), ((0.30, -0.10, 0.45), 6, (0.8, 0.9, 1.0), 0.6)):
     bpy.ops.object.light_add(type="AREA", location=loc)
     lt = bpy.context.object
     lt.data.energy, lt.data.color, lt.data.size = energy, color, size
     lt.rotation_euler = (lt.location - __import__("mathutils").Vector((0, 0, 0.06))).to_track_quat("Z", "Y").to_euler()
 
-cam, tgt = P.camera(location=(0, -0.55, 0.085), target=(0, 0, 0.065), lens=100)
-P.push_in(cam, 0.05, target=tgt)
+# camera just above the water line so the splash and rebound jet fill the frame (water line about 30% from the bottom)
+cam, tgt = P.camera(location=(0, -0.45, 0.10), target=(0, 0, 0.10), lens=85)
+P.push_in(cam, 0.04, target=tgt)
 P.motion_blur(0.4)
 cam.data.dof.use_dof = True
 cam.data.dof.focus_object = tgt

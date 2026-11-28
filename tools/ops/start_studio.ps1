@@ -40,7 +40,7 @@ if (-not $NoBackend) {
     else {
         Say 'starting the Python control plane'
         Start-Process -WindowStyle Hidden -FilePath 'uv' -ArgumentList 'run', '--group', 'studio', 'python', '-m', 'studio' -WorkingDirectory $repo `
-            -RedirectStandardOutput "$repoackend.log" -RedirectStandardError "$repoackend.err.log"
+            -RedirectStandardOutput "$repo\backend.log" -RedirectStandardError "$repo\backend.err.log"
         $end = (Get-Date).AddMinutes(2)
         while (-not (PortOpen 8080)) { if ((Get-Date) -gt $end) { throw 'backend did not open port 8080 in 2 minutes (see backend.err.log)' }; Start-Sleep -Seconds 3 }
         Say 'backend is listening on 8080'
