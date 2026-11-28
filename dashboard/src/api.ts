@@ -129,6 +129,16 @@ export interface ShotRow {
   draft_clip_asset_id: string | null; final_clip_asset_id: string | null; clip_status: string | null
   clip_error: string | null; final_wanted: boolean; footage_asset_id: string | null
   prompt_json: {
+    intent?: { purpose: string; reviewCriterion: string }
+    assetPlan?: {
+      assets: {
+        kind: 'generated' | 'licensed_footage' | 'owner_asset' | 'archive' | 'diagram' | 'reconstruction'
+        role: 'final' | 'reference' | 'control' | 'reconstruction_input'
+        requirement: string; rightsCheck: string
+      }[]
+      continuityAnchor?: string | null
+    }
+    productionMethod?: 'footage' | 'diagram' | 'ai_video'
     keyframePrompt?: string; motionPrompt?: string; lineIndex?: number | null; startSec?: number; editedByOwner?: boolean
     footageQuery?: string; footageCandidates?: FootageCandidate[]; footageError?: string
   }
@@ -260,9 +270,26 @@ export const api = {
   clearFootage: (shotId: string) => call<void>('DELETE', `/shots/${shotId}/footage`),
   reviewImages: (id: string) => call<{ workflowId: string }>('POST', `/videos/${id}/creative-review`),
   rerun: (id: string, stage: string) => call<{ stages: string[] }>('POST', `/videos/${id}/stages/${stage}/rerun`),
+  estimateShots: (id: string, shotIds: string[], policy: ImagePolicy) =>
+    call<{ shots: number; estimatedInr: number; description: string; note: string }>('POST', `/videos/${id}/shots/estimate`, { shotIds, policy }),
   redoShots: (id: string, shotIds: string[], notes: string, policy: ImagePolicy) =>
     call<{ workflowId: string }>('POST', `/videos/${id}/shots/redo`, { shotIds, notes: notes || null, policy }),
   editShotPrompt: (shotId: string, keyframePrompt: string) => call<void>('PUT', `/shots/${shotId}/prompt`, { keyframePrompt }),
+  sourceCandidates: (shotId: string) => call<import('./pages/SourceAssets').SourceCandidate[]>('GET', `/shots/${shotId}/source-candidates`),
+  sourceStatus: (shotId: string) => call<import('./pages/SourceAssets').SourceStatus[]>('GET', `/shots/${shotId}/sources`),
+  uploadReference: async (shotId: string, index: number, file: File, note: string, generated: boolean) => {
+    const response = await fetch(`/api/shots/${shotId}/sources/${index}/upload`, {
+      method: 'POST', body: file,
+      headers: { 'Content-Type': file.type || 'application/octet-stream',
+        'X-Reference-Name': encodeURIComponent(file.name),
+        'X-Reference-Clearance': encodeURIComponent(note),
+        'X-Reference-Cleared': 'yes', 'X-Reference-Origin': generated ? 'generated' : 'non-generated' },
+    })
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
+    return await response.json() as { assetId: string; sha256: string }
+  },
+  bindSource: (shotId: string, index: number, assetId: string, clearanceNote: string) =>
+    call<void>('PUT', `/shots/${shotId}/sources/${index}`, { assetId, clearanceNote }),
   shotVersions: (shotId: string) => call<ShotVersion[]>('GET', `/shots/${shotId}/versions`),
   selectKeyframe: (shotId: string, assetId: string) => call<void>('PUT', `/shots/${shotId}/keyframe`, { assetId }),
   editLine: (id: string, index: number, text: string, spoken?: boolean) =>

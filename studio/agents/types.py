@@ -6,7 +6,9 @@ Missing fields get Java's defaults (null / 0 / false), as Jackson does for recor
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from studio.planner.bank import Bank
 
@@ -42,6 +44,51 @@ class Script(BaseModel):
     musicBrief: str | None = None  # noqa: N815
 
 
+class VisibleEvent(BaseModel):
+    subject: str
+    action: str
+    startState: str  # noqa: N815
+    endState: str  # noqa: N815
+
+    def problem(self) -> str | None:
+        if not all(value.strip() for value in (self.subject, self.action, self.startState, self.endState)):
+            return "needs a visible event with a subject, action, start state and end state"
+        if " ".join(self.startState.casefold().split()) == " ".join(self.endState.casefold().split()):
+            return "needs a visible change between its start and end states"
+        return None
+
+    def motion_prompt(self, detail: str | None) -> str:
+        event = f"{self.subject.strip()}: starts {self.startState.strip()}, {self.action.strip()}, ends {self.endState.strip()}."
+        return f"{event} {(detail or '').strip()}".strip()
+
+
+class ShotIntent(BaseModel):
+    purpose: Literal["action", "evidence", "explanation", "establishing", "reaction", "atmosphere"]
+    reviewCriterion: str = Field(min_length=1, pattern=r"\S")  # noqa: N815
+
+
+class PlannedAsset(BaseModel):
+    kind: Literal["generated", "licensed_footage", "owner_asset", "archive", "diagram", "reconstruction"]
+    role: Literal["final", "reference", "control", "reconstruction_input"]
+    requirement: str = Field(min_length=1, pattern=r"\S")
+    rightsCheck: Literal["record_provenance", "verify_licence", "verify_owner_clearance", "verify_public_domain"]  # noqa: N815
+
+
+class AssetPlan(BaseModel):
+    assets: list[PlannedAsset] = Field(min_length=1)
+    continuityAnchor: str | None = None  # noqa: N815
+
+    def problem(self, lane: str | None) -> str | None:
+        finals = [asset for asset in self.assets if asset.role == "final"]
+        if len(finals) != 1:
+            return "needs exactly one final asset in its asset plan"
+        method = (lane or "ai_video").casefold()
+        allowed = {"ai_video": {"generated"}, "stock": {"licensed_footage", "archive"}, "diagram": {"diagram"}}
+        if method in allowed and finals[0].kind not in allowed[method]:
+            return f"has a final asset that does not match its {method} lane"
+        return None
+
+
 class PlannedShot(BaseModel):
     """lineIndex: the script line this shot covers (None for pure visual/music moments); priority: hero | standard | filler;
     footageQuery: 2-5 exact search words when real footage would show this better; lane: ai_video (default) | diagram |
@@ -55,6 +102,9 @@ class PlannedShot(BaseModel):
     description: str | None = None
     keyframePrompt: str | None = None  # noqa: N815
     motionPrompt: str | None = None  # noqa: N815
+    visibleEvent: VisibleEvent | None = None  # noqa: N815
+    intent: ShotIntent | None = None
+    assetPlan: AssetPlan | None = None  # noqa: N815
     priority: str | None = None
     overlayText: str | None = None  # noqa: N815
     footageQuery: str | None = None  # noqa: N815

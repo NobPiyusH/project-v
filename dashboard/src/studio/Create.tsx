@@ -96,8 +96,9 @@ export function Create({ rows }: { rows: ProjectRow[] }) {
             : 'Describe the video: "8-minute cinematic timelapse of the Himalayas forming, sparse narration" or "45-second Short on how UPI fraud works, in Hindi".'} />
         <div className="sv-chips" style={{ marginTop: 10 }} role="group" aria-label="Product">
           {(['short', 'video'] as Kind[]).map((k) => (
-            <button key={k} type="button" className={`sv-chip ${kind === k ? 'on' : ''}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{k === 'short' ? 'Short' : 'Video'}</button>))}
+            <button key={k} type="button" className={`sv-chip ${kind === k ? 'on' : ''}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{k === 'short' ? 'Dream Short' : 'Video / Science Short'}</button>))}
         </div>
+        <p className="muted small">Science Shorts use Video / Science Short. Dream Short uses the separate Dream workflow.</p>
         <div className="sv-chips" style={{ marginTop: 8 }} role="group" aria-label="Channel">
           {(['dreamscapes', 'science'] as Channel[]).map((c) => (
             <button key={c} type="button" className={`sv-chip ${channel === c ? 'on' : ''}`} aria-pressed={channel === c} onClick={() => pickChannel(c)}>{c === 'science' ? 'Science' : 'Dreamscapes'}</button>))}

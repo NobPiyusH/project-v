@@ -103,11 +103,16 @@ class VideoStage(StageSupport):
 
     def shot_cameras(self, video_id: uuid.UUID) -> dict[str, str]:
         """shot id -> Fun Camera preset, for every shot that is animated by a generated clip. The plan's (or the Director's) camera move wins
-        when it names a preset; the rest are varied tested presets. An untested preset named by an imported plan is refused."""
+        when it names a preset. New generated scenes reuse the first shot's preset. An untested imported preset is refused."""
         shots = [s for s in self._clip_shots(video_id) if not diagram_shot(s) and s["footage_asset_id"] is None]
         imp = load_imported(self.db, video_id)
         names = camera.assign([s["camera_move"] for s in shots], self.camera_allow_untested or (imp is not None and imp.allowUntested),
                               strict=imp is not None)
+        scene_presets: dict[uuid.UUID, str] = {}
+        for i, shot in enumerate(shots):
+            prompt = json.loads(shot["prompt_json"] or "{}")
+            if imp is None and (prompt.get("intent") is not None or prompt.get("visibleEvent") is not None):
+                names[i] = scene_presets.setdefault(shot["scene_id"], names[i])
         return {str(s["id"]): n for s, n in zip(shots, names, strict=True)}
 
     def omni(self, kind: str) -> bool:
@@ -182,6 +187,8 @@ class VideoStage(StageSupport):
 
     def clip_request(self, video_id: uuid.UUID, kind: str, only: list[uuid.UUID] | None) -> ClipRequest:
         """The batch for the media worker. Refused (non-retryable) when it would break the monthly GPU cap."""
+        from studio.production.source_assets import require_sources
+        require_sources(self.db, video_id, only, clips=True)
         if self._on_broker(kind):
             return self._broker_request(video_id, kind, only)
         use_omni = self.route_omni(video_id, kind, only, True)  # the decision, logged (rule 6)
@@ -215,7 +222,7 @@ class VideoStage(StageSupport):
         if not jobs:
             summary = f"No shots need {kind} clips."
         else:
-            summary = (f"Ready to make {len(jobs)} {kind} clips on a rented GPU pod (cheapest live price, Auto): about ₹{_hu(inr, 0)} "
+            summary = (f"Ready to make {len(jobs)} {kind} clips on a rented GPU pod (live quote if available, else fallback estimate): about ₹{_hu(inr, 0)} "
                        f"(${fixed(float(inr) / fx, 2)}) and {fixed(math.ceil(sec / 60), 0)} min, inside the daily GPU cap.")
         if drawn > 0:
             summary += f" Plus {drawn} diagram shot{'' if drawn == 1 else 's'} drawn on the laptop (free)."
@@ -438,7 +445,7 @@ class VideoStage(StageSupport):
     def _clip_shots(self, video_id: uuid.UUID) -> list[dict[str, Any]]:
         return self.db.rows(
             """
-            SELECT s.id, s.ord, s.duration_target_sec, s.camera_move, s.description, s.prompt_json::text AS prompt_json, s.priority,
+            SELECT s.id, s.scene_id, s.ord, s.duration_target_sec, s.camera_move, s.description, s.prompt_json::text AS prompt_json, s.priority,
                    s.draft_clip_asset_id, s.final_clip_asset_id, s.final_wanted, s.footage_asset_id, a.uri_hot AS keyframe_uri,
                    (SELECT count(*) FROM asset x WHERE x.shot_id = s.id AND x.kind = 'video' AND x.clip_kind = 'draft') AS draft_takes,
                    (SELECT count(*) FROM asset x WHERE x.shot_id = s.id AND x.kind = 'video' AND x.clip_kind = 'final') AS final_takes

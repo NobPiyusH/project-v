@@ -11,6 +11,7 @@ import json
 import re
 import uuid
 from dataclasses import replace
+from decimal import Decimal
 from typing import Any
 
 from studio.agents.jfmt import fixed
@@ -39,7 +40,7 @@ def _warn(code: str, message: str, ref: str) -> Finding:
 
 
 def _num(o: Any) -> float:
-    return float(o) if isinstance(o, (int, float)) and not isinstance(o, bool) else 0.0
+    return float(o) if isinstance(o, (int, float, Decimal)) and not isinstance(o, bool) else 0.0
 
 
 def shot_ref(s: dict[str, Any]) -> str:

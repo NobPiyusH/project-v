@@ -139,7 +139,7 @@ export function VideoDetail({ id, stages }: { id: string; stages: StageInfo[] })
             </div>
           )}
           <div className="card small" style={{ display: 'grid', gap: 6 }}>
-            <div className="row"><span className="muted">Spent</span><span className="grow" /><strong>₹{Number(video.spent_inr).toFixed(2)}</strong></div>
+            <div className="row"><span className="muted">Recorded cost (includes estimates)</span><span className="grow" /><strong>₹{Number(video.spent_inr).toFixed(2)}</strong></div>
             {video.budget?.capInr != null && (
               <div className="row"><span className="muted">Video cap</span><span className="grow" /><strong>₹{Number(video.budget.remainingInr).toFixed(0)} left of ₹{Number(video.budget.capInr).toFixed(0)}</strong></div>
             )}
@@ -457,7 +457,7 @@ export function TimeCostCard({ video, stages }: { video: Detail; stages: StageIn
 export function CostsCard({ video }: { video: Detail }) {
   return (
     <section className="card">
-      <div className="card-head"><h2>Cost ledger</h2><span className="pill">₹{Number(video.spent_inr).toFixed(2)} spent</span></div>
+      <div className="card-head"><h2>Cost ledger</h2><span className="pill">₹{Number(video.spent_inr).toFixed(2)} recorded (includes estimates)</span></div>
       {video.costs.length === 0 ? <p className="muted small">Nothing spent or metered yet.</p> : (
         <table>
           <thead><tr><th>Provider</th><th>₹</th><th>Units</th><th className="hide-sm">Note</th></tr></thead>

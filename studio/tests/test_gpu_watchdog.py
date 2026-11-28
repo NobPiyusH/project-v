@@ -108,6 +108,28 @@ def test_spares_young_leased_pod(env):
     assert not fake.deleted and not r.actions and r.studio_pods == 1
 
 
+def test_terminates_a_starting_pod_at_the_video_budget_deadline(env, monkeypatch):
+    fake, leases, events, _ = env
+    from uuid import uuid4
+
+    owner = uuid4()
+    starting = pod("proof", "projectv-proof", 32, 0.89)
+    starting.update(status="STARTING", startedAt=None)
+    fake.pods(starting)
+    monkeypatch.setattr(leases, "find", lambda pod_id: Lease(pod_id, "proof", NOW, None, owner))
+    seen = []
+
+    def cutoff(video_id, hourly_usd, elapsed_seconds):
+        seen.append((video_id, hourly_usd, elapsed_seconds))
+        return elapsed_seconds >= 1800
+
+    report = PodWatchdog(fake.api(), leases, events, limits(), clock, video_budget_stop=cutoff).sweep()
+    assert seen == [(owner, 0.89, 1920)]
+    assert fake.deleted == ["proof"]
+    assert report.actions[0].reason == "video budget deadline reached"
+
+
+
 def test_spares_young_pod_inside_the_lease_grace_but_kills_an_unleased_one(env):
     fake, _, _, wd = env
     fake.pods(pod("new", "projectv-a", 5, 0.5), pod("orphan", "projectv-b", 11, 0.5))

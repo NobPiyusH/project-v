@@ -172,6 +172,8 @@ class ShotStage(StageSupport):
                 priority = "hero" if i in hero_idx else "standard"
                 heroes += priority == "hero"
                 prompt: dict[str, Any] = {"keyframePrompt": s.keyframePrompt, "motionPrompt": s.motionPrompt, "lineIndex": s.lineIndex}
+                if s.visibleEvent is not None:
+                    prompt["visibleEvent"] = s.visibleEvent.model_dump()
                 if bank is not None and not bank.empty():
                     chars, locs = known_ids(bank, s.characterIds, s.locationIds)
                     dropped += len(clean_ids(s.characterIds)) + len(clean_ids(s.locationIds)) - len(chars) - len(locs)
@@ -205,6 +207,12 @@ class ShotStage(StageSupport):
                 if s.stock() and self.stock_lane and prompt.get("lane") is None:
                     prompt["lane"] = "stock"
                     prompt["stockQuery"] = s.description
+                if s.assetPlan is not None:
+                    prompt["assetPlan"] = s.assetPlan.model_dump()
+                if s.intent is not None:
+                    prompt["intent"] = s.intent.model_dump()
+                    lane = prompt.get("lane", "ai_video")
+                    prompt["productionMethod"] = "footage" if lane == "stock" or (lane == "ai_video" and s.footageQuery) else lane
                 prompt["startSec"] = round3(times[i][0])
                 self.db.execute(
                     "INSERT INTO shot (id, scene_id, ord, duration_target_sec, shot_type, camera_move, description, prompt_json, priority, overlay_text) "
@@ -238,6 +246,8 @@ class ShotStage(StageSupport):
     def _build_keyframe_request(self, video_id: uuid.UUID, only: set[uuid.UUID] | None, owner_notes: str | None,
                                 policy: ImagePolicy, one_pod: bool = False) -> KeyframeRequest:
         plan = self.plan(video_id)
+        from studio.production.source_assets import require_sources
+        require_sources(self.db, video_id, only)
         preset = self.d.presets.by_id_or_default(plan.stylePreset)
         vertical = plan.aspectRatio == "9:16"
         width, height = (768, 1344) if vertical else (1344, 768)
@@ -261,8 +271,12 @@ class ShotStage(StageSupport):
             shot_id = str(shot["id"])
             # Real reference photos only help the image model that accepts them (Gemini), on hero shots.
             reference = "" if provider != "gemini_api" or p.get("referenceQuery") is None else str(p["referenceQuery"])
+            from studio.production.source_assets import reference_inputs
+            selected_refs = reference_inputs(self.db, shot)
+            if selected_refs and provider != "gemini_api":
+                raise RuntimeError("Selected image references require the Gemini image provider; this provider cannot use them")
             jobs.append(KeyframeJob(shot_id, attempt, provider, prompt, width, height, plan.aspectRatio, "1K", reference,
-                                    abs(string_hash(shot_id)) + attempt, "flux2-klein" if on_pod else None))
+                                    abs(string_hash(shot_id)) + attempt, "flux2-klein" if on_pod else None, selected_refs or None))
         if not jobs:
             raise RuntimeError("No shots to render; run the shot plan first" if only is None else "None of those shots belong to this video")
         d = self.d
@@ -443,6 +457,9 @@ class StockStage(StageSupport):
                 p["lane"] = "ai_video"
                 p["stockFallback"] = reason
                 self._save_prompt(shot_id, p)
+                final = next((a for a in (p.get("assetPlan") or {}).get("assets", []) if a.get("role") == "final"), None)
+                if final and final.get("kind") in ("archive", "licensed_footage"):
+                    return StageResult.of(f"Shot {req.shot_number}: no stock clip ({reason}); select footage or revise the plan.", None)
                 return StageResult.of(f"Shot {req.shot_number}: no stock clip ({reason}); using the AI lane.", None)
             pv: StockProvenance = r.provenance
             is_commons = pv.source == "commons"

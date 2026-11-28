@@ -89,6 +89,8 @@ class FakeControl:
         self.forced_fails = {}  # stage -> how many more inspections fail it (no shot targets)
         self.save_clips_failures = 0  # the next N save_clips calls crash after the media job succeeded
         self.saved_clips = 0
+        self.proof_enabled = False
+        self.proof_saved = False
         self.holds = []
         self.approve_paid_first = False  # the video's flag
         self.stage_inr = {}  # hold_check: stage -> estimate (default 12.0); 0 = nothing to spend, never held
@@ -236,6 +238,11 @@ class FakeControl:
     def set_video_status(self, video_id, status):
         self.ev(f"VIDEO:{status}")
 
+    def draft_proof(self, video_id):
+        if self.proof_enabled:
+            return {"id": "shot-1", "number": 1, "hasDraft": self.proof_saved, "remaining": ["shot-2"]}
+        return None
+
     def clip_estimate(self, video_id, kind, shot_ids):
         n = self.clips_to_make if shot_ids is None else len(shot_ids)
         return {"kind": kind, "clips": n, "gpuSeconds": 100, "inr": 10.0, "usd": 0.1, "wallMinutes": 3, "needsApproval": self.clips_need_approval,
@@ -253,6 +260,7 @@ class FakeControl:
             self.save_clips_failures -= 1 if crash else 0
         if crash:
             raise ApplicationError("save crashed: missing field", type="Test", non_retryable=True)
+        self.proof_saved = True
         self.pod.release("clips saved")
         return ok("clips saved")
 
@@ -684,6 +692,61 @@ def test_clips_above_the_auto_approve_amount_wait_for_the_owners_go_ahead_even_i
         await w.result()
         assert h.c.clip_requests == ["draft:null"]
         assert "DRAFT_GEN:1:AUTO_PASSED" in h.c.events and "FINAL_GEN:1:SKIPPED" in h.c.events and h.c.events[-1] == "VIDEO:COMPLETED"
+
+    run_case(case)
+
+
+@pytest.mark.parametrize("accept_proof", [True, False])
+def test_draft_proof_requires_owner_review_and_excludes_the_proof_from_the_batch(accept_proof):
+    async def case(h):
+        h.c.proof_enabled = True
+        w = await h.start("draft-proof", only=["DRAFT_GEN"])
+        await h.await_waiting(w, "DRAFT_GEN")
+        assert h.c.clip_requests == []
+        await w.signal("approve", args=["DRAFT_GEN", None])
+        for _ in range(400):
+            if h.c.saved_clips == 1:
+                break
+            await h.env.sleep(0.05)
+        await h.await_waiting(w, "DRAFT_GEN")
+        assert h.c.clip_requests == ["draft:[shot-1]"]
+        waiting_count = h.c.events.count("DRAFT_GEN:1:WAITING_APPROVAL")
+        await w.signal("approve" if accept_proof else "reject", args=["DRAFT_GEN", None])
+        if accept_proof:
+            for _ in range(400):
+                if h.c.events.count("DRAFT_GEN:1:WAITING_APPROVAL") > waiting_count:
+                    break
+                await h.env.sleep(0.05)
+            await h.await_waiting(w, "DRAFT_GEN")
+            assert h.c.clip_requests == ["draft:[shot-1]"]
+            await w.signal("approve", args=["DRAFT_GEN", None])
+        await w.result()
+        assert h.c.clip_requests == (["draft:[shot-1]", "draft:[shot-2]"] if accept_proof else ["draft:[shot-1]"])
+
+    run_case(case)
+
+
+def test_a_failed_proof_save_retries_without_rerendering():
+    async def case(h):
+        h.c.proof_enabled = True
+        h.c.save_clips_failures = 1
+        w = await h.start("draft-proof-save-failure", only=["DRAFT_GEN"])
+        await h.await_waiting(w, "DRAFT_GEN")
+        await w.signal("approve", args=["DRAFT_GEN", None])
+        for _ in range(400):
+            if "DRAFT_GEN:1:FAILED" in h.c.events:
+                break
+            await h.env.sleep(0.05)
+        await h.await_waiting(w, "DRAFT_GEN")
+        await w.signal("reject", args=["DRAFT_GEN", "retry the save"])
+        for _ in range(400):
+            if "DRAFT_GEN:2:WAITING_APPROVAL" in h.c.events:
+                break
+            await h.env.sleep(0.05)
+        await h.await_waiting(w, "DRAFT_GEN")
+        assert h.c.saved_clips == 2 and h.c.clip_requests == ["draft:[shot-1]"]
+        await w.signal("reject", args=["DRAFT_GEN", "stop after the proof"])
+        await w.result()
 
     run_case(case)
 

@@ -116,7 +116,7 @@ function LineRow({ videoId, line, selected, busy, onToggle, run }: {
             {line.voiceStatus === 'IMPERFECT' && <span className="badge b-warn" title={line.check ?? ''}>Voice check: imperfect</span>}
             {line.voiceStatus === 'FAILED' && <span className="badge b-bad" title={line.check ?? ''}>Re-voice failed</span>}
             {line.edited && <span className="muted" title={line.originalText ? `Original: ${line.originalText}` : ''}>edited by you</span>}
-            {!editing && <button className="small" style={{ padding: '2px 8px' }} onClick={() => setEditing(true)}>Edit</button>}
+            {!editing && <button className="small" style={{ padding: '2px 8px' }} onClick={() => { setText(line.text); setSpoken(line.spoken); setEditing(true) }}>Edit</button>}
             {line.spoken && !editing && (
               <button className="small" style={{ padding: '2px 8px' }} disabled={busy || redoing}
                 onClick={() => run(() => api.redoLines(videoId, [line.index], ''))}>Re-voice</button>

@@ -203,3 +203,29 @@ def test_the_tolerant_parser_defaults_missing_optional_fields_and_names_them():
     with pytest.raises(TypeError):  # a required scalar is never guessed
         from_json(Batch, {"items": [], "tags": []})
     assert from_json(ClipResult, {"clips": [], "containers": 1, "stopped": False}).cold_starts is None
+
+
+def test_music_hold_prices_maximum_segment_count(acts):
+    _, control, _, video = acts
+    price, provider, what = control._spend_estimate(video, "MUSIC")
+    assert price == pytest.approx(float(control.shots.d.pricing.music_inr(3)))
+    assert provider == "Lyria (Gemini)"
+    assert "3 music generations" in what
+
+
+def test_keyframe_hold_uses_pod_picture_estimate_when_broker_is_active(acts, monkeypatch):
+    db, control, _, video = acts
+    class Pod:
+        def keyframes(self):
+            return True
+        def picture_seconds(self, video_id, pictures):
+            assert video_id == video and pictures == 0
+            return 600
+        def inr(self, seconds):
+            assert seconds == 600
+            return 12.5
+    monkeypatch.setattr(control.shots, "video_gpu", Pod())
+    price, provider, _ = control._spend_estimate(video, "KEYFRAMES")
+    review = control.shots.d.pricing.hold_estimate("KEYFRAMES")
+    assert price == pytest.approx(12.5 + (float(review[0]) if review else 0.0))
+    assert "rented GPU" in provider

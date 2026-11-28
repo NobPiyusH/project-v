@@ -65,7 +65,18 @@ def create_app(db: Db | None = None, settings: Settings | None = None, dream_ctx
     pod_api = RunPodApi(settings.runpod_base_url, settings.runpod_api_key)
     leases = PgPodLeases(db)
     pod_events = PgPodEvents(db, ledger, pricing)
-    watchdog = PodWatchdog(pod_api, leases, pod_events, GpuPodLimits.from_settings(settings))
+    budget = BudgetGuard(db, pricing)
+
+    def video_budget_stop(video_id, hourly_usd, live_seconds):
+        rows = db.rows("SELECT budget_inr FROM video WHERE id = %(id)s AND budget_inr > 0", {"id": video_id})
+        if not rows:
+            return False
+        # Allow for the next sweep and for the provider to acknowledge termination.
+        shutdown_seconds = settings.gpu_watchdog_poll_seconds + 120
+        projected = Decimal(str(hourly_usd * (live_seconds + shutdown_seconds) / 3600 * pricing.fx()))
+        return budget.video_refusal(video_id, projected, "this GPU rental") is not None
+
+    watchdog = PodWatchdog(pod_api, leases, pod_events, GpuPodLimits.from_settings(settings), video_budget_stop=video_budget_stop)
     pod_logs = PodLogs(settings.runpod_base_url, settings.runpod_api_key)
     loop = WatchdogLoop([watchdog], settings.gpu_watchdog_poll_seconds)
 

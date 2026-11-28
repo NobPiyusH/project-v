@@ -23,6 +23,13 @@ class MediaUrls:
             )
         self._s3 = client
 
+    def put_reference(self, bucket: str, key: str, data: bytes, mime: str) -> str:
+        self._s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType=mime)
+        return f"s3://{bucket}/{key}"
+
+    def delete_reference(self, bucket: str, key: str) -> None:
+        self._s3.delete_object(Bucket=bucket, Key=key)
+
     def presign(self, s3_uri: str | None, ttl_seconds: int) -> str:
         if s3_uri is None or not s3_uri.startswith("s3://"):
             raise ValueError(f"Not an s3 uri: {s3_uri}")

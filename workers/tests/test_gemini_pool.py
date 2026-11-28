@@ -164,3 +164,16 @@ def test_timeouts_are_not_retried_on_another_project():
     with pytest.raises(TimeoutError):
         G.execute(fn, "t", pool=pool(), hp=G.Health(path=None))
     assert calls == ["ka"], "outcome unknown: no duplicate billable request"
+
+
+def test_single_attempt_selects_an_available_project_and_never_fails_over():
+    hp = G.Health(path=None)
+    fn, calls = runner({"proj-a": RPM_429, "proj-b": "ok"})
+    with pytest.raises(ApiError):
+        G.execute(fn, "t", pool=pool(), hp=hp, single_attempt=True)
+    assert calls == ["ka"]
+    assert hp.state["proj-a"]["last"] == G.RPM
+    assert G.current_key() is None
+    fn, calls = runner({"proj-a": "never", "proj-b": "ok"})
+    assert G.execute(fn, "t", pool=pool(), hp=hp, single_attempt=True) == "ok"
+    assert calls == ["kb"]

@@ -189,7 +189,7 @@ def check_images(req: dict, tmp: Path) -> tuple[list[dict], list[str]]:
     for i in range(len(hashes)):
         for j in range(i + 1, len(hashes)):
             if bin(hashes[i][1] ^ hashes[j][1]).count("1") <= 4:
-                findings.append(finding("WARN", "NEAR_DUPLICATE", f"Looks almost the same as {hashes[i][0]}.",
+                findings.append(finding("FAIL", "NEAR_DUPLICATE", f"Looks almost the same as {hashes[i][0]}.",
                                         hashes[j][0]))
     return findings, checked
 

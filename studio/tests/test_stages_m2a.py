@@ -317,3 +317,19 @@ def test_the_production_read_model_shows_what_the_dashboard_needs(world):
     assert full["shots"][0]["prompt_json"]["lineIndex"] == 0 and "keyframe_uri" not in full["shots"][0]
     db.execute("UPDATE shot SET status = 'REDOING'")
     assert model.production(video)["redoingShots"] == 1
+
+
+def test_imported_script_edits_survive_retry_and_keep_spoken_state(world):
+    from pathlib import Path
+
+    from studio.planner.imported import load
+
+    db, video = world
+    plan = json.loads((Path(__file__).resolve().parents[2] / "docs/shorts/moon-10x-closer-plan.json").read_text(encoding="utf-8"))
+    db.execute("UPDATE video SET plan_json = jsonb_set(plan_json, '{imported}', CAST(%(p)s AS jsonb)) WHERE id = %(v)s",
+               {"p": json.dumps(plan), "v": video})
+    VoiceStage(make_deps(db)).edit_line(video, 0, "A new opening.", False)
+    reloaded = load(db, video)
+    assert reloaded.script().lines[0].text == "A new opening."
+    assert reloaded.script().lines[0].spoken is False
+    assert reloaded.script().lines[1].text == plan["script"][1]["text"]

@@ -116,6 +116,11 @@ class FootageStage(StageSupport):
                 video_id, "video", r.uri, "video/mp4", r.width, r.height, r.duration_sec, "wikimedia" if commons else "nasa",
                 f"{source} {req.nasa_id}", f"{req.nasa_id if c is None else c.title} | credit: {credit} | from {r.start_sec}s of {r.source_url}",
                 None, lic.LICENCE_COMMONS if commons else lic.LICENCE_NASA, False))
+            self.db.execute(
+                "UPDATE provenance SET source_url = %(url)s, source_id = %(source)s, author = %(author)s, "
+                "attribution_text = %(credit)s, credit_required = %(required)s, fetched_at = now() WHERE asset_id = %(a)s",
+                {"url": r.source_url, "source": req.nasa_id, "author": None if c is None else c.credit,
+                 "credit": credit if not commons or (c is not None and not _blank(c.credit)) else None, "required": commons, "a": asset_id})
             self.db.execute("UPDATE asset SET shot_id = %(s)s, clip_kind = 'footage' WHERE id = %(a)s", {"s": uuid.UUID(req.shot_id), "a": asset_id})
             self.db.execute("UPDATE shot SET footage_asset_id = %(a)s, clip_status = 'READY', clip_error = NULL, updated_at = now() WHERE id = %(s)s",
                             {"a": asset_id, "s": uuid.UUID(req.shot_id)})

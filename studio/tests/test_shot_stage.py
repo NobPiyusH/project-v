@@ -117,6 +117,23 @@ def test_shot_plan_anchors_every_line_to_its_shot_and_stores_scenes_and_heroes(w
     assert scalar(db, "SELECT count(*) FROM scene WHERE video_id = %(v)s", v=video) == 2
 
 
+def test_shot_plan_keeps_asset_and_continuity_requirements_for_review(world):
+    db, video = world
+    db_concept(db, video)
+    voiced_script(db, video, [4.0])
+    shot = planned(0, 0, 4, intent={"purpose": "evidence", "reviewCriterion": "Dated footage is readable."},
+                   assetPlan={"assets": [{"kind": "archive", "role": "final", "requirement": "Dated launch footage",
+                                           "rightsCheck": "verify_public_domain"}],
+                              "continuityAnchor": "the launch vehicle and date"})
+    stage, _ = stage_with(db, [shot], stock_lane=True)
+    stage.shot_plan(video, None)
+    prompt = json.loads(stage.shots(video)[0]["prompt_json"])
+    assert prompt["assetPlan"]["assets"][0] == {
+        "kind": "archive", "role": "final", "requirement": "Dated launch footage", "rightsCheck": "verify_public_domain",
+    }
+    assert prompt["assetPlan"]["continuityAnchor"] == "the launch vehicle and date"
+
+
 def test_stock_and_diagram_lanes_only_mark_shots_when_switched_on(world):
     db, video = world
     db_concept(db, video)

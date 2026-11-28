@@ -21,7 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from studio.agents.types import Act, Concept, PlannedShot, Script, ScriptLine, ShotPlan
+from studio.agents.types import Act, AssetPlan, Concept, PlannedShot, Script, ScriptLine, ShotIntent, ShotPlan, VisibleEvent
 from studio.config import REPO_ROOT
 from studio.planner import narration
 from studio.planner.bank import Bank, BankedPlan, ScenePlan, validate
@@ -34,6 +34,11 @@ PLAN_DIR = REPO_ROOT / "docs" / "shorts"  # a planFile must be a .json inside th
 class ImportedBeat(BaseModel):
     prompt: str
     camera: str | None = None
+    sceneTitle: str | None = None  # noqa: N815
+    visibleEvent: VisibleEvent | None = None  # noqa: N815
+    intent: ShotIntent | None = None
+    assetPlan: AssetPlan | None = None  # noqa: N815
+    soundMoment: bool = False  # noqa: N815
     startSec: float = 0.0  # noqa: N815  absolute, from the start of the video
     durationSec: float = 5.0  # noqa: N815
     characterIds: list[str] | None = None  # noqa: N815
@@ -44,6 +49,7 @@ class ImportedBeat(BaseModel):
 
 class ImportedLine(BaseModel):
     text: str
+    spoken: bool = True
     startSec: float | None = None  # noqa: N815  absolute
     beat: int | None = None  # 1-based beat this line is spoken over
 
@@ -84,14 +90,16 @@ class ImportedPlan(BaseModel):
                        acts=[Act(title="Imported plan", purpose=v.rationale or "", approxSec=int(self.total_sec()))], emotionalArc=v.tone)
 
     def script(self) -> Script:
-        return Script(lines=[ScriptLine(text=ln.text, act="Imported plan", purpose="plan line", spoken=True) for ln in self.lines],
+        return Script(lines=[ScriptLine(text=ln.text, act="Imported plan", purpose="plan line", spoken=ln.spoken) for ln in self.lines],
                       voiceName=None, voiceStyle=self.video.voice, musicBrief=self.video.tone)
 
     def shot_plan(self) -> ShotPlan:
         by_beat = {ln.beat: i for i, ln in enumerate(self.lines) if ln.beat is not None}
-        shots = [PlannedShot(sceneTitle=self.video.title or "Scene", lineIndex=by_beat.get(i + 1), durationSec=b.durationSec, shotType="wide",
+        shots = [PlannedShot(sceneTitle=b.sceneTitle or self.video.title or "Scene", lineIndex=by_beat.get(i + 1), durationSec=b.durationSec, shotType="wide",
                              cameraMove=b.camera, description=f"Beat {i + 1}: " + b.prompt.split(".")[0][:140],
-                             keyframePrompt=b.prompt, motionPrompt=b.prompt, priority="hero" if i == 0 else "standard",
+                             keyframePrompt=b.prompt, visibleEvent=b.visibleEvent, intent=b.intent, assetPlan=b.assetPlan,
+                             motionPrompt=b.visibleEvent.motion_prompt(b.prompt) if b.visibleEvent else b.prompt,
+                             priority="hero" if i == 0 else "standard",
                              characterIds=b.characterIds, locationIds=b.locationIds, continuity=b.continuity, claims=b.claims)
                  for i, b in enumerate(self.beats)]
         return ShotPlan(shots=shots, bank=self.bank)
@@ -112,12 +120,29 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
     beats: list[ImportedBeat] = []
     cams = gen.get("cameraPresets")
     offset = 0.0
-    for sc in banked.scenes or []:
+    for number, (sc, source_scene) in enumerate(zip(banked.scenes or [], doc["scenes"], strict=True), 1):
         scene_beats = sc.beats or []
-        for b in scene_beats:
+        title = f"Scene {number}"
+        if source_scene.get("title"):
+            title += f" · {source_scene['title']}"
+        for b, source_beat in zip(scene_beats, source_scene.get("beats") or [], strict=True):
+            raw_event = source_beat.get("visibleEvent")
+            event = VisibleEvent.model_validate(raw_event) if raw_event is not None else None
+            raw_intent = source_beat.get("intent")
+            intent = ShotIntent.model_validate(raw_intent) if raw_intent is not None else None
+            raw_assets = source_beat.get("assetPlan")
+            asset_plan = AssetPlan.model_validate(raw_assets) if raw_assets is not None else None
+            if asset_plan is not None and (asset_problem := asset_plan.problem(None)):
+                problems.append(f"Beat {len(beats) + 1} {asset_problem}")
+            if intent is not None and intent.purpose == "action" and event is None:
+                problems.append(f"Beat {len(beats) + 1} needs a visible event for its action")
+            if event is not None and (problem := event.problem()):
+                problems.append(f"Beat {len(beats) + 1} {problem}")
             beats.append(ImportedBeat(prompt=b.prompt or "", startSec=round(offset + (b.startSec or 0.0), 3),
                                       durationSec=5.0 if b.durationSec is None else b.durationSec, characterIds=b.characterIds,
-                                      locationIds=b.locationIds, continuity=b.continuity, claims=b.claims))
+                                      locationIds=b.locationIds, continuity=b.continuity, claims=b.claims, sceneTitle=title,
+                                      visibleEvent=event, intent=intent, assetPlan=asset_plan,
+                                      soundMoment=source_beat.get("soundMoment", False)))
         offset += sc.lengthSec if sc.lengthSec is not None else sum((b.durationSec or 5.0) for b in scene_beats)
     if not beats:
         problems.append("plan has no beats")
@@ -131,7 +156,7 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
         camera.check([b.camera for b in beats if b.camera], allow)
     except (ValueError, KeyError) as e:
         problems.append(str(e.args[0] if e.args else e))
-    lines = [ImportedLine(text=str(s.get("text", "")), startSec=s.get("startSec"), beat=s.get("beat")) for s in doc["script"]]
+    lines = [ImportedLine(text=str(s.get("text", "")), spoken=s.get("spoken", True), startSec=s.get("startSec"), beat=s.get("beat")) for s in doc["script"]]
     if not lines or any(not ln.text.strip() for ln in lines):
         problems.append("plan script must have at least one line and no blank line")
     problems += [f"script line {i + 1}: beat {ln.beat} does not exist" for i, ln in enumerate(lines) if ln.beat is not None and not 1 <= ln.beat <= len(beats)]
@@ -178,6 +203,20 @@ def validate_doc(doc: dict[str, Any]) -> dict[str, Any]:
     nc = imp.narrationCheck
     problems = [] if nc is None else list(nc["problems"])
     warnings = ([] if nc is None else list(nc["warnings"])) + camera_warnings(doc)
+    narrated = set()
+    if imp.video.narration != "none":
+        for line in imp.lines:
+            if line.beat is not None:
+                narrated.add(line.beat)
+            elif line.startSec is not None:
+                narrated.update(i for i, b in enumerate(imp.beats, 1) if b.startSec <= line.startSec < b.startSec + b.durationSec)
+    for i, beat in enumerate(imp.beats, 1):
+        if beat.visibleEvent is None and beat.intent is None:
+            warnings.append(f"Beat {i} has no structured visible event.")
+        if imp.video.narration != "none" and i not in narrated and not beat.soundMoment:
+            warnings.append(f"Beat {i} has no narration or marked sound moment.")
+        if imp.video.format == "short" and not 2 <= beat.durationSec <= 4:
+            warnings.append(f"Beat {i} is {beat.durationSec:g} s. Aim for 2–4 s in Shorts.")
     return {"ok": not problems, "problems": problems, "warnings": warnings, "narration": nc}
 
 

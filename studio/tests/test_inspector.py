@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -146,3 +147,12 @@ def test_a_moon_layer_plate_is_not_sent_to_the_picture_judge(scratch_db, video):
     for st in (Stage.KEYFRAMES, Stage.DRAFT_GEN):
         assert i.media_request(video, st) is None
     assert i.media_request(video, Stage.ASSEMBLY) is not None
+
+
+def test_shot_duration_check_accepts_postgres_decimal_values():
+    p = plan("short", 30, [])
+    shots = [{"id": 1, "ord": 0, "duration_target_sec": Decimal("5.000")},
+             {"id": 2, "ord": 1, "duration_target_sec": Decimal("0.500")}]
+    findings = ins.shot_plan(p, None, shots)
+    assert len(findings) == 1 and findings[0].code == "FLASH_SHOTS"
+    assert findings[0].message.startswith("1 shot is")

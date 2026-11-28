@@ -102,6 +102,7 @@ class VideoService:
              "budget": req.budget_inr, "auto": bool(req.auto_redo_paid),
              "first": req.plan_doc is not None if req.approve_paid_first is None else bool(req.approve_paid_first)})
         self.gateway.start(queues.VIDEO_WORKFLOW, workflow_id, VideoRequest(str(vid), prompt, default_mode, modes, None, review))
+        log.info("video_created video=%s mode=%s imported=%s", vid, default_mode.name, req.plan_doc is not None)
         return vid
 
     def rerun(self, vid: uuid.UUID, stage: Stage) -> list[Stage]:
@@ -133,6 +134,7 @@ class VideoService:
         workflow_id = f"shot-redo-{vid}-{uuid.uuid4()}"
         self.gateway.start(queues.SHOT_REDO_WORKFLOW, workflow_id,
                            {"videoId": str(vid), "shotIds": [str(s) for s in shot_ids], "ownerNotes": notes, "policy": p})
+        log.info("image_redo_requested video=%s count=%d policy=%s workflow=%s", vid, len(shot_ids), p, workflow_id)
         self._record_decision(vid, Stage.KEYFRAMES, "shot_redo", f"{notes or ''} [{len(shot_ids)} shot(s), {p}]")
         return workflow_id
 
@@ -173,6 +175,7 @@ class VideoService:
         workflow_id = f"voice-redo-{vid}-{uuid.uuid4()}"
         self.gateway.start(queues.VOICE_REDO_WORKFLOW, workflow_id,
                            {"videoId": str(vid), "lineIndexes": list(line_indexes), "styleNotes": style_notes})
+        log.info("voice_redo_requested video=%s count=%d workflow=%s", vid, len(line_indexes), workflow_id)
         self._record_decision(vid, Stage.NARRATION, "voice_redo", f"{style_notes or ''} [{', '.join(str(i) for i in line_indexes)}]")
         return workflow_id
 
@@ -181,7 +184,8 @@ class VideoService:
     def list(self, include_archived: bool = False) -> list[dict[str, Any]]:
         return self.db.rows(
             """
-            SELECT v.id, v.title, v.prompt, v.status, v.current_stage, v.spent_inr, v.created_at, v.updated_at, v.master_asset_id,
+            SELECT v.id, v.title, v.prompt, v.status, v.current_stage,
+                   COALESCE((SELECT sum(c.amount_inr) FROM cost_entry c WHERE c.video_id = v.id OR c.dream_short_id = v.id), 0) AS spent_inr, v.created_at, v.updated_at, v.master_asset_id,
                    (SELECT s.keyframe_asset_id FROM shot s JOIN scene sc ON sc.id = s.scene_id
                     WHERE sc.video_id = v.id AND s.keyframe_asset_id IS NOT NULL ORDER BY s.ord LIMIT 1) AS thumb_asset_id,
                    (SELECT count(*) FROM shot s JOIN scene sc ON sc.id = s.scene_id WHERE sc.video_id = v.id) AS shots,
@@ -199,7 +203,9 @@ class VideoService:
             "SELECT stage, attempt, mode, status, summary, artifact_json::text AS artifact_json, owner_notes, started_at, finished_at, "
             "review_deadline, held_reason, can_resume, has_stored_result, redo_estimate_inr, held_before_run, estimate_inr FROM stage_run WHERE video_id = %(id)s "
             "ORDER BY started_at, attempt", {"id": vid})
-        return {**video, "stageRuns": self._with_holds(runs)}
+        total = self.db.rows("SELECT COALESCE(sum(amount_inr), 0) AS spent FROM cost_entry "
+                             "WHERE video_id = %(v)s OR dream_short_id = %(v)s", {"v": vid})[0]["spent"]
+        return {**video, "spent_inr": total, "stageRuns": self._with_holds(runs)}
 
     @staticmethod
     def _with_holds(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -1,0 +1,164 @@
+{
+  "plan_version": "2.0",
+  "title": "What if Earth had rings like Saturn?",
+  "video": {
+    "title": "What if Earth had rings like Saturn?",
+    "summary": "A speculative 30-second Short exploring the view from Earth and the shadows a ring system could cast.",
+    "format": "short",
+    "durationSec": 30,
+    "aspectRatio": "9:16",
+    "outputResolution": "1080p",
+    "stylePreset": "shorts_punchy",
+    "tone": "curious and cinematic",
+    "language": "en",
+    "needsResearch": false,
+    "narration": "full",
+    "voice": "calm documentary narrator",
+    "music": "support",
+    "soundDesign": true,
+    "visualTypes": [
+      "ai_video"
+    ],
+    "shortsCount": 0,
+    "mustInclude": [
+      "rings lie in one consistent plane",
+      "visible action in every shot",
+      "no on-screen text in generated images"
+    ],
+    "rationale": "A visual thought experiment grounded in a hypothetical ring system."
+  },
+  "generation": {
+    "width": 720,
+    "height": 1280
+  },
+  "scenes": [
+    {
+      "title": "City reveal",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Blue-hour street, distant rooftops and a person looking upward beneath a faint broad band of rings. Realistic, vertical, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "Sunlight",
+            "action": "gradually reveals the ring band",
+            "startState": "the ring is faint against the blue-hour sky",
+            "endState": "the ring is clearly illuminated above the rooftops"
+          }
+        }
+      ]
+    },
+    {
+      "title": "Orbiting particles",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Cinematic close view of rock and icy fragments orbiting Earth, clouds below, credible orbital scale, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "Ring particles",
+            "action": "move past the camera in orbit",
+            "startState": "a few particles are visible against Earth",
+            "endState": "a denser stream passes across the frame"
+          }
+        }
+      ]
+    },
+    {
+      "title": "A different view",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "A hillside town at a different latitude, an immense luminous ring arcs toward the horizon, a person turns to look up, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A person",
+            "action": "turns toward the ring",
+            "startState": "looking across the town",
+            "endState": "looking up at the arc in the sky"
+          }
+        }
+      ]
+    },
+    {
+      "title": "The shadow",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Scientific visualization of sunlight meeting a thin broad ring around Earth, a dark band crosses the sunlit planet, no labels.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "Sunlight",
+            "action": "reveals the shadow of the ring",
+            "startState": "the ring shadow is faint",
+            "endState": "a band of shadow is visible across Earth"
+          }
+        }
+      ]
+    },
+    {
+      "title": "Night sky",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Person opens rooftop door to a night skyline beneath a softly illuminated ring, natural night lighting, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A person",
+            "action": "steps onto the rooftop",
+            "startState": "standing inside the doorway",
+            "endState": "standing on the rooftop under the glowing ring"
+          }
+        }
+      ]
+    },
+    {
+      "title": "The question",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Return to the dawn city street, a pedestrian stops and looks up at the ring spanning the sky, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A pedestrian",
+            "action": "stops and looks up",
+            "startState": "walking along the street",
+            "endState": "standing still looking at the rings"
+          }
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "text": "What if Earth had rings like Saturn?",
+      "beat": 1
+    },
+    {
+      "text": "Above us, countless pieces of rock and ice would circle our planet.",
+      "beat": 2
+    },
+    {
+      "text": "Where you lived would change the way they looked.",
+      "beat": 3
+    },
+    {
+      "text": "Depending on their size and angle, the rings could cast shadows below.",
+      "beat": 4
+    },
+    {
+      "text": "Even the night sky might never look the same.",
+      "beat": 5
+    },
+    {
+      "text": "Would we still look up, or would we get used to them?",
+      "beat": 6
+    }
+  ]
+}

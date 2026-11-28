@@ -18,6 +18,7 @@ class Lease:
     purpose: str | None
     heartbeat_at: datetime | None
     released_at: datetime | None
+    owner_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -90,8 +91,11 @@ class PgPodLeases:
         self._db.execute("UPDATE gpu_pod_lease SET released_at = now() WHERE pod_id = %(id)s AND released_at IS NULL", {"id": pod_id})
 
     def find(self, pod_id: str) -> Lease | None:
-        rows = self._db.rows("SELECT pod_id, purpose, heartbeat_at, released_at FROM gpu_pod_lease WHERE pod_id = %(id)s", {"id": pod_id})
-        return Lease(rows[0]["pod_id"], rows[0]["purpose"], rows[0]["heartbeat_at"], rows[0]["released_at"]) if rows else None
+        rows = self._db.rows("SELECT pod_id, purpose, heartbeat_at, released_at, dream_short_id FROM gpu_pod_lease WHERE pod_id = %(id)s", {"id": pod_id})
+        if not rows:
+            return None
+        row = rows[0]
+        return Lease(row["pod_id"], row["purpose"], row["heartbeat_at"], row["released_at"], row["dream_short_id"])
 
     def recent(self, limit: int) -> list[dict[str, Any]]:
         return self._db.rows(

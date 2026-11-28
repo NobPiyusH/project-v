@@ -139,6 +139,7 @@ class KeyframeJob:
     reference_query: str
     seed: int
     pod_model: str | None = None  # rented-pod pictures only: flux2-klein or zimage (None = zimage)
+    reference_assets: list[dict[str, str]] | None = None
 
 
 @dataclass

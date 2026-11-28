@@ -23,7 +23,7 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from studio.workflow import queues
@@ -107,6 +107,9 @@ async def _agents(name: str, *args: Any) -> Any:
 
 
 async def _media(name: str, req: Any, opts: dict[str, Any] = MEDIA) -> Any:
+    if (name == "generate_keyframes" and workflow.patched("2026-11-26-main-reference-single-attempt")
+            and any(j.get("referenceAssets") for j in req.get("jobs", []))):
+        req, opts = {**req, "singleAttempt": True}, {**opts, "retry_policy": _retry(None, None, 1)}
     return await workflow.execute_activity(name, req, **opts)
 
 
@@ -145,6 +148,7 @@ class VideoProductionWorkflow:
         self.resume_next = False  # the owner chose Resume: the next attempt re-runs only the stored save
         self.waiting_can_resume = False
         self.hold_v1 = False  # patch "2026-11-25-hold-before-run": paid stages wait for the owner BEFORE they run (off for runs started before it)
+        self.proof_media: tuple[str, dict[str, Any], dict[str, Any]] | None = None
         self.force_ask: set[str] = set()  # clip / smoothing stages whose spend ask is mandatory this attempt (hold_check said hold)
         self.stages = STAGES  # without MOON_LAYER for runs started before it existed (replay-safe, see _run)
 
@@ -246,7 +250,7 @@ class VideoProductionWorkflow:
                     self.skip_stage = False
                     await self._finish(video_id, stage, attempt, "SKIPPED", result, notes)
                     return result
-            except ActivityError as failure:
+            except (ActivityError, ApplicationError) as failure:
                 # A failed stage never kills the video: it waits for the owner, whatever the stage's mode.
                 # Approve = continue without this stage's output; reject (with notes) = run it again.
                 reason = root_message(failure)
@@ -580,11 +584,22 @@ class VideoProductionWorkflow:
         kind = "draft" if stage == "DRAFT_GEN" else "final"
         fix = self._take_fix(stage)
         only = None if fix is None else fix.shot_ids
+        proof = None
+        if stage == "DRAFT_GEN" and only is None and workflow.patched("2026-11-26-draft-proof"):
+            proof = await _ctl("draft_proof", video_id)
+            if proof is not None:
+                if not await self._run_draft_proof(video_id, stage, attempt, notes, proof):
+                    self.skip_stage = True
+                    return _result("Stopped at the proof checkpoint. The remaining drafts were not rendered.")
+                only = proof["remaining"]
         estimate = await _ctl("clip_estimate", video_id, kind, only)
         if estimate["clips"] == 0:
             self.skip_stage = True
             return _result(estimate["summary"])
-        if (estimate["needsApproval"] or stage in self.force_ask) and not await self._producer_approves_spend(video_id, stage, estimate["inr"]):
+        if proof is not None or (
+            (estimate["needsApproval"] or stage in self.force_ask)
+            and not await self._producer_approves_spend(video_id, stage, estimate["inr"])
+        ):
             self.force_ask.discard(stage)
             ask = await self._with_spend_advice(video_id, stage, estimate["summary"], estimate["inr"])
             d = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask,
@@ -596,6 +611,35 @@ class VideoProductionWorkflow:
             self.views[stage] = self._view(stage, self._mode(stage), "RUNNING", attempt, None)
         request = await _agents("clip_request", video_id, kind, only)
         return await self._save(stage, "save_clips", video_id, request, await _media("generate_clips", request, CLIP_MEDIA))
+
+    async def _run_draft_proof(self, video_id: str, stage: str, attempt: int, notes: str | None, proof: dict[str, Any]) -> bool:
+        label = f"Proof shot #{proof['number']}"
+        ids = [proof["id"]]
+        saved_media = self.proof_media if self.proof_media and self.proof_media[0] == proof["id"] else None
+        if not proof["hasDraft"] and saved_media is None:
+            estimate = await _ctl("clip_estimate", video_id, "draft", ids)
+            if estimate["clips"] != 1:
+                raise ApplicationError(f"{label} requires exactly one draft take. The estimate returned {estimate['clips']}.")
+            ask = await self._with_spend_advice(video_id, stage, f"{label}. {estimate['summary']}", estimate["inr"])
+            decision = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask, ask, None, notes, False,
+                                               before_run={"text": ask, "inr": estimate["inr"]})
+            if not decision.approve:
+                return False
+            await _ctl("record_stage", video_id, stage, attempt, self._mode(stage), "RUNNING", label, None, notes)
+            self.views[stage] = self._view(stage, self._mode(stage), "RUNNING", attempt, label)
+            request = await _agents("clip_request", video_id, "draft", ids)
+            result = await _media("generate_clips", request, CLIP_MEDIA)
+            saved_media = self.proof_media = (proof["id"], request, result)
+        if not proof["hasDraft"] and saved_media is not None:
+            _, request, result = saved_media
+            await _ctl("save_clips", video_id, request, result)
+            self.proof_media = None
+            current = await _ctl("draft_proof", video_id)
+            if not current or current["id"] != proof["id"] or not current["hasDraft"]:
+                raise ApplicationError(f"{label} did not produce a playable draft.")
+        ask = f"{label} is ready in Shots. Play the draft. Approve to review the batch estimate, or reject to stop here."
+        decision = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask, ask, None, notes, False)
+        return decision.approve
 
     async def _run_smooth(self, video_id: str, stage: str, attempt: int, notes: str | None) -> dict[str, Any]:
         """Upscale stage (GPU finishing): smooth motion (RIFE, L4), then sharpness (SeedVR2, H100). Both are estimated first and shown as one
@@ -659,6 +703,9 @@ class VideoProductionWorkflow:
                 result = {"found": False, "reason": root_message(failure)}
             found += 1 if result.get("found") else 0
             await _ctl("save_stock", video_id, request, result)
+        if workflow.patched("2026-11-26-stock-fallback-clarity"):
+            return {**planned, "summary": f"{planned['summary']} Stock lane: {found} of {len(requests)} shots got a real clip; "
+                                          "check missing footage requirements before generation."}
         return {**planned, "summary": f"{planned['summary']} Stock lane: {found} of {len(requests)} stock shots got a real clip, the rest use the AI lane."}
 
     # ------------------------------------------------------------------------------------------- Inspector
@@ -813,7 +860,20 @@ class ShotRedoWorkflow:
             request = await _ctl("shot_keyframe_request", v, shots, r.get("ownerNotes"), r.get("policy"), opts=GUARDED_LONG)
             media = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minutes=30), heartbeat_timeout=timedelta(minutes=10),
                          schedule_to_close_timeout=timedelta(hours=6), retry_policy=_retry(15, None, 3))
+            if workflow.patched("2026-11-26-reference-shot-single-attempt") and any(j.get("referenceAssets") for j in request.get("jobs", [])):
+                media["retry_policy"] = _retry(None, None, 1)
+                request["singleAttempt"] = True
             result = await _media("generate_keyframes", request, media)
+            if workflow.patched("2026-11-26-reference-redo-prompt-failure"):
+                outputs = result.get("results") or []
+                if (request.get("singleAttempt") and not request.get("gpuUrl") and not request.get("reused")
+                        and outputs and not any(output.get("uri") for output in outputs)):
+                    failures = {str(output.get("shotId")): str(output.get("error") or "Image provider returned no image")
+                                for output in outputs}
+                    for shot_id in shots:
+                        message = failures.get(str(shot_id), "Image provider returned no result")
+                        await _ctl("mark_shots", v, [shot_id], "FAILED", message[:400], opts=SHOT_REDO)
+                    return _result("Shot redo failed: " + "; ".join(failures.values())[:400])
             return await _ctl("save_keyframes", v, request, result, opts=SHOT_REDO)
         except ActivityError as failure:
             return await _failed(v, "mark_shots", shots, "Shot redo", failure)

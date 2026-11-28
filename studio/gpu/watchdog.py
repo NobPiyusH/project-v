@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from studio.agents.jfmt import fixed
 from studio.gpu.events import PodEvents
@@ -64,7 +65,9 @@ def _minutes(a: datetime, b: datetime) -> int:
 
 class PodWatchdog:
     def __init__(self, api: PodApi, leases: PgPodLeases, events: PodEvents, limits: GpuPodLimits,
-                 clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+                 clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 video_budget_stop: Callable[[UUID, float, float], bool] | None = None):
+        self._video_budget_stop = video_budget_stop
         self._api, self._leases, self._events, self._limits, self._clock = api, leases, events, limits, clock
         self._last: Report | None = None
         self._last_sweep_error: str | None = None  # the same failure (e.g. an expired Vast 2FA session) is logged once, not every sweep
@@ -128,6 +131,9 @@ class PodWatchdog:
             return f"no lease ({age} min old, grace {lim.lease_grace_minutes})" if age >= lim.lease_grace_minutes else None
         if lease.released_at is not None:
             return f"lease released at {lease.released_at.isoformat().replace('+00:00', 'Z')}"
+        if (lease.owner_id is not None and self._video_budget_stop is not None and pod.cost_per_hr_usd > 0
+                and self._video_budget_stop(lease.owner_id, pod.cost_per_hr_usd, max(0.0, (now - born).total_seconds()))):
+            return "video budget deadline reached"
         idle = age if lease.heartbeat_at is None else _minutes(lease.heartbeat_at, now)
         if idle >= lim.idle_minutes:
             return f"idle (no heartbeat for {idle} min, limit {lim.idle_minutes})"

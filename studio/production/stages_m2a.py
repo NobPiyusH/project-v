@@ -126,6 +126,11 @@ class StoryStage(StageSupport):
         return StageResult.of(f"{len(lines)} lines ({spoken} spoken, {words} words), voice {voice}.{note}", _dumps(stored))
 
 
+def music_max_segments(duration_sec: float) -> int:
+    """Maximum number of Lyria generations requested for this video."""
+    return int(min(6, math.ceil(duration_sec / 55.0) + 1))
+
+
 class MusicStage(StageSupport):
     """Score request (Lyria) and storing the beat-mapped music cue."""
 
@@ -133,7 +138,7 @@ class MusicStage(StageSupport):
         plan = self.plan(video_id)
         script = self.latest_script(video_id)
         target = float(plan.durationSec)
-        max_segments = int(min(6, math.ceil(target / 55.0) + 1))
+        max_segments = music_max_segments(target)
         self.d.budget.require(self.d.pricing.music_inr(max_segments), f"MUSIC ({max_segments} Lyria generations at most)", video_id)
         check_provider_budget("gemini_lyria", self.d.pricing.music_inr(max_segments), stage="MUSIC", scope_id=video_id)  # Lyria is not routed: its own cap
         brief = script.music_brief if script is not None and script.music_brief is not None else f"Cinematic score matching the tone: {plan.tone}"
@@ -290,6 +295,13 @@ class VoiceStage(StageSupport):
             if updated is None:
                 raise LookupError(f"No line {index}")
             self.write_script(video_id, with_lines(s, lines))
+            # Retries of imported scripts read the plan again; keep owner edits in that source too.
+            self.db.execute(
+                "UPDATE video SET plan_json = jsonb_set(jsonb_set(plan_json, ARRAY['imported', 'script', %(idx)s, 'text'], "
+                "to_jsonb(CAST(%(text)s AS text)), false), ARRAY['imported', 'script', %(idx)s, 'spoken'], "
+                "to_jsonb(CAST(%(spoken)s AS boolean)), true) "
+                "WHERE id = %(v)s AND plan_json #> ARRAY['imported', 'script', %(idx)s] IS NOT NULL",
+                {"idx": str(index), "text": clean, "spoken": updated.spoken, "v": video_id})
         return updated
 
     def line_narration_request(self, video_id: uuid.UUID, indexes: list[int], style_notes: str | None) -> NarrationRequest:

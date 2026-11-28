@@ -39,6 +39,7 @@ from studio.media.types import (
 from studio.media.wire import from_json, to_json
 from studio.production.records import ImagePolicy
 from studio.production.redo_policy import redo_is_paid, redo_what
+from studio.production.support import diagram_shot
 from studio.video.clip_progress import ClipProgress
 from studio.workflow.codec import inspection_report_json, stage_result_json
 from studio.workflow.stage import Stage, StageMode
@@ -158,6 +159,13 @@ class ControlActivities:
         kept = False
         try:
             saved = stage_result_json(self.shots.save_keyframes(_id(video_id), req, from_json(KeyframeResult, result)))
+        except RuntimeError as exc:
+            if str(exc).startswith("No keyframes were produced:"):
+                from temporalio.exceptions import ApplicationError
+
+                raise ApplicationError(str(exc), type="NoKeyframesProduced", non_retryable=True) from exc
+            raise
+        else:
             if keep_pod and req.gpu_url is not None:
                 kept = self.shots.keep_gpu(_id(video_id))
             return saved
@@ -227,6 +235,22 @@ class ControlActivities:
         return to_json(self.shots.shot_keyframe_request(_id(video_id), ids, owner_notes, ImagePolicy.AUTO))
 
     # ---- moving video per shot
+
+    def draft_proof(self, video_id: str) -> dict[str, Any] | None:
+        all_shots = self.video.shots(_id(video_id))
+        shots = [
+            shot for shot in all_shots
+            if shot["keyframe_uri"] and shot["footage_asset_id"] is None and not diagram_shot(shot)
+        ]
+        if len(shots) < 2:
+            return None
+        proof = max(shots, key=lambda shot: (shot["priority"] != "hero", shot["duration_target_sec"] or 0))
+        return {
+            "id": str(proof["id"]),
+            "number": proof["ord"] + 1,
+            "hasDraft": proof["draft_clip_asset_id"] is not None,
+            "remaining": [str(shot["id"]) for shot in all_shots if shot["id"] != proof["id"]],
+        }
 
     def clip_estimate(self, video_id: str, kind: str, shot_ids: list[str] | None) -> dict[str, Any]:
         return to_json(self.video.estimate(_id(video_id), kind, _ids(shot_ids)))
@@ -359,6 +383,7 @@ class ControlActivities:
                 refusal = budget.video_refusal(vid, Decimal(str(inr)), what)
         except Exception as e:  # noqa: BLE001 - the question to the owner must never fail because the budget could not be read
             log.warning("Could not read the budget of %s for the hold before %s: %s", video_id, stage, e)
+        log.info("spend_hold video=%s stage=%s estimate_inr=%s refused=%s", vid, stage, inr, refusal is not None)
         cost = "about ₹%.0f" % inr if inr is not None else "cost not estimated"
         text = f"Waiting before it spends: {what} on {provider}, {cost}.{left}"
         if refusal is not None:
@@ -373,11 +398,17 @@ class ControlActivities:
         flat = d.pricing.hold_estimate(stage)
         try:
             if stage == "MUSIC":
-                return float(d.pricing.music_inr(1)), "Lyria (Gemini)", "one music track"
+                from studio.production.stages_m2a import music_max_segments
+                segments = music_max_segments(float(self.music.plan(vid).durationSec))
+                return float(d.pricing.music_inr(segments)), "Lyria (Gemini)", f"up to {segments} music generations"
             if stage == "KEYFRAMES":
                 n = int(self.db.rows("SELECT count(*) AS n FROM shot s JOIN scene sc ON sc.id = s.scene_id WHERE sc.video_id = %(v)s", {"v": vid})[0]["n"])
                 review = flat[0] if flat is not None else 0.0
-                return float(d.pricing.image_inr("1K") * n) + review, "GPU pod or Gemini images, plus the AI picture review", f"{n} pictures and their AI review"
+                gpu = self.shots.video_gpu
+                if gpu is not None and gpu.keyframes():
+                    pictures = float(gpu.inr(gpu.picture_seconds(vid, n)))
+                    return pictures + review, "rented GPU pod (live or fallback estimate), plus AI review", f"{n} pictures and their AI review"
+                return float(d.pricing.image_inr("1K") * n) + review, "Gemini or Z-Image, plus AI review", f"{n} pictures and their AI review"
             if stage in ("DRAFT_GEN", "FINAL_GEN"):
                 e = self.video.estimate(vid, "draft" if stage == "DRAFT_GEN" else "final", None)
                 return (float(e.inr), "GPU pod or Gemini Omni", f"{e.clips} clips") if e.clips else (0.0, "GPU pod", "the clips")
@@ -424,11 +455,11 @@ class ControlActivities:
                 """,
                 {"rid": uuid.uuid4(), "vid": vid, "stage": stage, "attempt": attempt, "mode": mode, "status": status, "summary": summary,
                  "artifact": artifact_json, "notes": owner_notes, "done": done})
-            if status == "SKIPPED":
-                return
-            video_status = "WAITING" if status == "WAITING_APPROVAL" else "RUNNING"
-            self.db.execute("UPDATE video SET status = %(status)s, current_stage = %(stage)s, updated_at = now() "
-                            "WHERE id = %(id)s AND status NOT IN ('COMPLETED','CANCELLED')", {"status": video_status, "stage": stage, "id": vid})
+            if status != "SKIPPED":
+                video_status = "WAITING" if status == "WAITING_APPROVAL" else "RUNNING"
+                self.db.execute("UPDATE video SET status = %(status)s, current_stage = %(stage)s, updated_at = now() "
+                                "WHERE id = %(id)s AND status NOT IN ('COMPLETED','CANCELLED')", {"status": video_status, "stage": stage, "id": vid})
+        log.info("video_stage video=%s stage=%s attempt=%s mode=%s status=%s", vid, stage, attempt, mode, status)
 
     def set_review_deadline(self, video_id: str, stage: str, attempt: int, deadline_iso: str | None) -> None:
         """When a REVIEW-mode stage will continue on its own (ISO-8601 instant), or None once it is held/decided."""

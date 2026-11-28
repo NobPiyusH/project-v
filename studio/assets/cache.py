@@ -137,8 +137,11 @@ class AssetCache:
 
 def keyframe_key(job: Any, model: str) -> str:
     """job: studio.media.types.KeyframeJob. `model` is the configured image model list (the request side and the save side both know it)."""
+    extra = {"aspect": job.aspect_ratio, "size": job.image_size, "reference": job.reference_query}
+    if job.reference_assets:
+        extra["selectedReferences"] = job.reference_assets
     return content_key(kind="image", provider=job.provider, model=f"{model}|{job.pod_model or ''}", prompt=job.prompt, seed=job.seed,
-                       width=job.width, height=job.height, extra={"aspect": job.aspect_ratio, "size": job.image_size, "reference": job.reference_query})
+                       width=job.width, height=job.height, extra=extra)
 
 
 def clip_key(job: Any, provider: str, model: str | None, fps: float | None) -> str:

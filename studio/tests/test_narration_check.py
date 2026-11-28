@@ -49,14 +49,14 @@ def test_validate_doc_warns_between_10_and_25_percent_and_fails_above():
     fitted = json.loads(json.dumps(MOON))
     fitted["script"][1]["text"] = "Tides would climb far higher, flooding coasts twice a day beneath one Moon."  # 13 words: 5.9 s in 4.8 s
     warned = imported.validate_doc(fitted)
-    assert warned["ok"] is True and len(warned["warnings"]) == 2 and warned["problems"] == []
+    assert warned["ok"] is True and len(warned["narration"]["warnings"]) == 2 and warned["problems"] == []
     imported.initial_plan_json(fitted)  # a warning does not block creation
     with pytest.raises(ValueError, match="line 2 needs about 6.3 s"):
         imported.initial_plan_json(MOON)
     imported.parse(MOON)  # an already stored plan still loads: the check is enforced at creation only
     fitted["script"][1]["text"] = "Tides would climb far higher, flooding coasts twice a day."
     fine = imported.validate_doc(fitted)
-    assert fine["ok"] is True and len(fine["warnings"]) == 1  # only line 1 (5.5 s in 4.7 s)
+    assert fine["ok"] is True and len(fine["narration"]["warnings"]) == 1  # only line 1 (5.5 s in 4.7 s)
 
 
 def test_validate_doc_returns_problems_for_a_broken_plan_instead_of_raising():

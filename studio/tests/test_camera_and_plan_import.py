@@ -76,6 +76,22 @@ def test_camera_clips_are_720x1280_81_frames_one_take_each_and_chain_two_beats_a
     assert st.estimate(video, "final", None).clips == 0, "a camera clip is final quality: no final pass unless a shot is picked"
 
 
+def test_structured_generated_shots_share_a_camera_preset_inside_each_scene(scratch_db):
+    video, ids = vertical(scratch_db)
+    set_moves(scratch_db, ids, ["zoom_in", "pan_left", "pan_right"])
+    scratch_db.execute(
+        "UPDATE shot SET prompt_json = prompt_json || '{\"visibleEvent\": {}}'::jsonb WHERE id = ANY(%(ids)s)",
+        {"ids": ids},
+    )
+    next_scene = uuid.uuid4()
+    scratch_db.execute(
+        "INSERT INTO scene (id, video_id, ord, title) VALUES (%(scene)s, %(video)s, 1, 'Second scene')",
+        {"scene": next_scene, "video": video},
+    )
+    scratch_db.execute("UPDATE shot SET scene_id = %(scene)s WHERE id = %(shot)s", {"scene": next_scene, "shot": ids[2]})
+    assert [job.camera for job in cam_stage(scratch_db).jobs(video, "draft", None)] == ["zoom_in", "zoom_in", "pan_right"]
+
+
 def test_camera_estimate_uses_the_measured_beat_time_not_the_svi_scaling(scratch_db):
     video, _ = vertical(scratch_db)
     st = cam_stage(scratch_db)
@@ -122,6 +138,20 @@ def test_the_moon_plan_parses_with_five_second_beats_and_its_script_starts():
     assert imp.script().lines[1].text == PLAN["script"][1]["text"]
     sp = imp.shot_plan()
     assert [s.cameraMove for s in sp.shots] == ["slow_push", "slow_push"] and sp.bank.locations[0].id == "moon-shore"
+
+
+def test_imported_raindrop_event_is_used_in_the_motion_prompt():
+    doc = json.loads(json.dumps(PLAN))
+    beat = doc["scenes"][0]["beats"][0]
+    beat["visibleEvent"] = {"subject": "A raindrop", "action": "hits the soil", "startState": "above the soil", "endState": "scattered"}
+    warnings = imported.validate_doc(doc)["warnings"]
+    assert "Beat 2 has no structured visible event." in warnings
+    assert "Beat 1 has no structured visible event." not in warnings
+    shot = imported.parse(doc).shot_plan().shots[0]
+    assert shot.motionPrompt.startswith("A raindrop: starts above the soil, hits the soil, ends scattered.")
+    beat["visibleEvent"]["endState"] = " ABOVE the soil "
+    with pytest.raises(ValueError, match="Beat 1 needs a visible change"):
+        imported.parse(doc)
 
 
 def test_a_bad_plan_lists_every_problem():

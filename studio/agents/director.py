@@ -69,13 +69,29 @@ Every script line must be covered: set lineIndex on the shot(s) during which tha
 a spoken line's shots must together last at least its duration plus ~0.5 s. Use lineIndex null for
 music-only moments. Music tempo is about {fixed(bpm, 0)} BPM: prefer durations that are multiples of one beat ({beat} s).
 For each shot write:
+- sceneTitle: use the same title for consecutive shots in one scene, and a distinct title for each new scene.
 - description: what we see, in plain words
 - keyframePrompt: a rich, self-contained image prompt for the FIRST frame (subject, composition, lens,
   light, colour, atmosphere). Never mention the camera move. Never ask for text, words, letters,
   numbers, titles, signs, logos, or clock or screen digits: image and video models can't spell, so
   anything the viewer must read goes in overlayText (the edit draws it). Never depict real people.
-- motionPrompt: how the shot moves over its duration (camera move + motion in the scene), for a video model
-- cameraMove: one of push_in, pull_out, orbit, drift_left, drift_right, crane_up, crane_down, static, flythrough
+- intent: choose purpose from action, evidence, explanation, establishing, reaction, atmosphere. Give every shot a
+  reviewCriterion that describes one concrete thing a viewer should see, hear or understand. Use an available lane
+  for the production method and footageQuery where real footage is needed.
+- assetPlan: list every source or control asset the shot needs. Each item has kind (generated,
+  licensed_footage, owner_asset, archive, diagram, reconstruction), role (final, reference, control,
+  reconstruction_input), a concrete requirement, and rightsCheck (record_provenance, verify_licence,
+  verify_owner_clearance, verify_public_domain). There must be exactly one final asset. A stock final must be
+  licensed_footage or archive; a diagram final must be diagram; an ai_video final must be generated (footageQuery
+  remains an optional footage alternative). Add reference/control/reconstruction inputs when
+  identity, factual appearance, continuity, or archive reconstruction depends on them. Set continuityAnchor to the
+  asset or visual property that must stay stable across related shots, otherwise empty.
+- visibleEvent: for action shots (including a generated fallback for stock), name the subject, action, startState
+  and endState. Make the first frame show the start state. Camera movement alone does not count.
+  Other purposes can use a held moment. Omit visibleEvent for drawn diagrams.
+- motionPrompt: describe how the on-screen action plays out, with timing and physical details. Describe only the camera move named in cameraMove.
+- cameraMove: one of push_in, pull_out, orbit, drift_left, drift_right, crane_up, crane_down, static, flythrough.
+  Use the same sceneTitle and camera direction and speed across consecutive shots in a scene.
 - shotType: extreme_wide, wide, medium, close_up, macro, aerial, pov
 - priority: "hero" for the 10-20% of shots that matter most (opening, reveals, climax, ending), else "standard"
 - overlayText: short on-screen text such as the clock value ("13.8 billion years ago"), or empty
@@ -102,4 +118,38 @@ Keep a continuous visual flow between consecutive shots (scale, direction, colou
         for line in lines:
             user.append(f"{line.index} | {'voice' if line.spoken else 'visual'} | {fixed(line.duration_sec, 1)} | {line.text}\n")
         user.append(notes(owner_notes))
-        return self._llm.call(video_id, "SHOT_PLAN", system, "".join(user), ShotPlan, self._story_model)
+        result = self._llm.call(video_id, "SHOT_PLAN", system, "".join(user), ShotPlan, self._story_model)
+        scene = None
+        scene_move = None
+        for number, shot in enumerate(result.shots or [], start=1):
+            title = (shot.sceneTitle or "").strip().casefold()
+            if title != scene:
+                scene, scene_move = title, None
+            if shot.lane not in (None, "ai_video", "diagram", "stock"):
+                raise ValueError(f"Shot {number} requests an unsupported production method.")
+            if shot.diagram() and (not self._diagram_lane or plan.aspectRatio != "16:9"):
+                raise ValueError(f"Shot {number} needs the diagram lane enabled on a 16:9 video.")
+            if shot.stock() and not self._stock_lane:
+                raise ValueError(f"Shot {number} needs the stock footage lane enabled.")
+            if shot.intent is not None:
+                if shot.assetPlan is None:
+                    raise ValueError(f"Shot {number} needs an asset plan.")
+                asset_problem = shot.assetPlan.problem(shot.lane)
+                if asset_problem:
+                    raise ValueError(f"Shot {number} {asset_problem}.")
+            if shot.diagram():
+                continue
+            event = shot.visibleEvent
+            needs_event = shot.intent is None or shot.intent.purpose == "action"
+            problem = event.problem() if event else "needs a visible event" if needs_event else None
+            if problem:
+                raise ValueError(f"Shot {number} {problem}.")
+            move = (shot.cameraMove or "").strip().casefold()
+            if move:
+                if scene_move and scene_move != move:
+                    raise ValueError(f"Shot {number} changes the camera move inside its scene.")
+                scene_move = move
+                shot.cameraMove = move
+            if event:
+                shot.motionPrompt = event.motion_prompt(shot.motionPrompt)
+        return result

@@ -179,3 +179,46 @@ def test_resume_and_the_paid_redo_switch_routes(a):
     assert a.c.get(f"/api/videos/{video}").json()["auto_redo_paid"] is True
     created = a.c.post("/api/videos", json={"prompt": "x", "autoRedoPaid": True}).json()["id"]
     assert a.c.get(f"/api/videos/{created}").json()["auto_redo_paid"] is True
+
+
+def test_image_redo_estimate_is_read_only_and_checks_shot_ownership(a):
+    video = seed_video(a.db)
+    shot, _, _ = with_shots(a.db, video)
+    url = f"/api/videos/{video}/shots/estimate"
+    response = a.c.post(url, json={"shotIds": [str(shot)], "policy": "PREMIUM"})
+    assert response.status_code == 200, response.text
+    assert response.json()["estimatedInr"] > 0
+    assert response.json()["shots"] == 1
+    assert a.c.post(url, json={"shotIds": [str(uuid.uuid4())]}).status_code == 400
+    assert a.c.post(url, json={"shotIds": [str(shot), str(shot)]}).status_code == 400
+
+
+def test_image_redo_estimate_includes_pod_setup(a, monkeypatch):
+    video = seed_video(a.db)
+    shot, _, _ = with_shots(a.db, video)
+    class Pod:
+        def keyframes(self):
+            return True
+        def picture_seconds(self, video_id, count):
+            assert video_id == video and count == 1
+            return 600
+        def inr(self, seconds):
+            assert seconds == 600
+            return 12.5
+    monkeypatch.setattr(a.v, "video_gpu", Pod())
+    response = a.c.post(f"/api/videos/{video}/shots/estimate", json={"shotIds": [str(shot)]})
+    assert response.status_code == 200, response.text
+    assert response.json()["estimatedInr"] == 12.5
+    assert "rented GPU" in response.json()["description"]
+
+
+def test_video_cost_in_list_and_detail_includes_pod_ledger_entries(a):
+    video = seed_video(a.db)
+    a.db.execute("INSERT INTO cost_entry (id, video_id, provider_id, amount_inr, units, unit_type, estimated, note) "
+                 "VALUES (%(id)s, %(v)s, 'runpod', 7.5, 1, 'gpu_hour', true, 'GPU rental test')",
+                 {"id": uuid.uuid4(), "v": video})
+    detail = a.c.get(f"/api/videos/{video}").json()
+    listed = next(row for row in a.c.get("/api/videos").json() if row["id"] == str(video))
+    assert float(detail["spent_inr"]) == pytest.approx(7.5)
+    assert float(detail["budget"]["spentInr"]) == pytest.approx(7.5)
+    assert float(listed["spent_inr"]) == pytest.approx(7.5)

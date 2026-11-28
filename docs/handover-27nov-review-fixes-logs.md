@@ -1,0 +1,7 @@
+# Earth-rings review fixes and production logs — 27 November 2026
+
+Inspector now recognizes PostgreSQL Decimal shot durations. Video list and detail totals derive from the same cost entries as the budget, including pod rentals. The dashboard labels recorded amounts as including estimates and explains when voice lines were recovered after the narration stage was skipped. MUSIC hold uses the same maximum segment count as its generation budget check; KEYFRAMES hold uses the pod picture estimate when the broker route is active. A new proposed one-image prompt is in docs/earth-rings-short-proof.md; the six failed keyframes were left on review hold.
+
+Added metadata-only logs for video creation, stage transitions, spending holds, image batches and failures, and voice/image redo requests. No prompts or credentials are included in the new entries. Logs follow the existing process logging configuration. The already-running shared control/media workers were not restarted because they serve many open workflows; worker-side fixes and logs require a controlled restart. The backend was restarted for the cost display before the logging additions; latest backend logging changes also need a restart.
+
+Full suite 1,372 passed, 2 skipped, 2 dependency warnings on the pre-logging code snapshot. After logging changes: 39 focused tests passed and Ruff passed. Dashboard build passed before the logging additions (which did not change dashboard code). No paid calls or rentals were started for this work.

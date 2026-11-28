@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { api, assetUrl, type Fact, type ImagePolicy, type Production, type ShotRow, type ShotVersion } from '../api'
 import { usePoll } from '../hooks'
 import { ScriptEditor } from './ScriptEditor'
+import { SourceAssets } from './SourceAssets'
 
 /** Runs an API action with busy/error state, then refreshes. */
 function useAction(onChange: () => void) {
@@ -48,9 +49,9 @@ export function AnimaticCard({ id, p, onChange }: { id: string; p: Production; o
 }
 
 const POLICY_LABEL: Record<ImagePolicy, string> = {
-  AUTO: 'Auto (hero: Nano Banana, rest: Z-Image)',
-  PREMIUM: 'Premium: Nano Banana (~₹3 each)',
-  FREE: 'Free: Z-Image on Modal',
+  AUTO: 'Auto: studio chooses provider',
+  PREMIUM: 'Prefer Gemini',
+  FREE: 'Prefer Z-Image (Modal)',
 }
 
 export function PolicySelect({ value, onChange }: { value: ImagePolicy; onChange: (p: ImagePolicy) => void }) {
@@ -59,6 +60,11 @@ export function PolicySelect({ value, onChange }: { value: ImagePolicy; onChange
       {(Object.keys(POLICY_LABEL) as ImagePolicy[]).map((k) => <option key={k} value={k}>{POLICY_LABEL[k]}</option>)}
     </select>
   )
+}
+
+export async function confirmImageRedo(videoId: string, shotIds: string[], policy: ImagePolicy): Promise<boolean> {
+  const estimate = await api.estimateShots(videoId, shotIds, policy)
+  return window.confirm(`Image redo: ${estimate.shots} shot(s)\n${estimate.description}\nEstimated ₹${estimate.estimatedInr.toFixed(2)}\n${estimate.note}\n\nStart?`)
 }
 
 export function ShotEditor({ videoId, shot, onChange }: { videoId: string; shot: ShotRow; onChange: () => void }) {
@@ -72,6 +78,21 @@ export function ShotEditor({ videoId, shot, onChange }: { videoId: string; shot:
 
   return (
     <div className="shot-editor">
+      {shot.prompt_json.assetPlan && <SourceAssets shotId={shot.id} />}
+      {shot.prompt_json.intent && <div className="small">
+        <strong>Purpose</strong> {shot.prompt_json.intent.purpose}
+        {' · '}
+        <strong>Planned method</strong> {shot.prompt_json.productionMethod === 'ai_video' ? 'AI video' : shot.prompt_json.productionMethod}
+        <div><strong>Review</strong> {shot.prompt_json.intent.reviewCriterion}</div>
+      </div>}
+      {shot.prompt_json.assetPlan && <div className="small">
+        <strong>Asset plan</strong>
+        {shot.prompt_json.assetPlan.assets.map((asset, index) => <div key={`${asset.role}-${index}`}>
+          {asset.role.replace('_', ' ')} · {asset.kind.replace('_', ' ')} · {asset.requirement}
+          <span className="muted"> ({asset.rightsCheck.replaceAll('_', ' ')})</span>
+        </div>)}
+        {shot.prompt_json.assetPlan.continuityAnchor && <div><strong>Continuity anchor</strong> {shot.prompt_json.assetPlan.continuityAnchor}</div>}
+      </div>}
       <label className="small" htmlFor={`prompt-${shot.id}`}>
         <strong>Image prompt</strong> {shot.prompt_json.editedByOwner ? <span className="muted">(edited by you)</span> : null}
       </label>
@@ -81,6 +102,7 @@ export function ShotEditor({ videoId, shot, onChange }: { videoId: string; shot:
       <div className="row">
         <PolicySelect value={policy} onChange={setPolicy} />
         <button className="primary" disabled={busy || redoing} onClick={() => run(async () => {
+          if (!await confirmImageRedo(videoId, [shot.id], policy)) return
           if (changed) await api.editShotPrompt(shot.id, prompt)
           await api.redoShots(videoId, [shot.id], notes, policy)
           setNotes('')
@@ -181,6 +203,9 @@ export function StoryCard({ id, p, onChange }: { id: string; p: Production; onCh
           <span className="small"><strong>Score</strong> · {Math.round(p.music.bpm)} BPM</span>
           <audio src={assetUrl(p.music.asset_id)} controls preload="none" className="grow" />
         </div>
+      )}
+      {p.script && p.script.lines.some((line) => line.spoken) && p.script.lines.filter((line) => line.spoken).every((line) => line.audioAssetId) && (
+        <p className="small muted">Voice recordings are ready for all spoken lines. The Narration stage may show Skipped if they were added later.</p>
       )}
       {p.script && (
         <ScriptEditor videoId={id} lines={p.script.lines} linesNeedingVoice={p.linesNeedingVoice} onChange={onChange} />

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, assetUrl, type ClipKind, type ImagePolicy, type Production, type ShotRow } from '../api'
 import { usePoll } from '../hooks'
 import { STATE_LABEL, Takes } from './ClipsCard'
-import { PolicySelect, ShotEditor } from './ProductionCards'
+import { confirmImageRedo, PolicySelect, ShotEditor } from './ProductionCards'
 
 type View = 'image' | 'draft' | 'final' | 'footage'
 
@@ -131,6 +131,7 @@ export function Storyboard({ id, p, vertical, onChange }: { id: string; p: Produ
             <div className="row">
               <PolicySelect value={policy} onChange={setPolicy} />
               <button disabled={busy} onClick={() => act(async () => {
+                if (!await confirmImageRedo(id, [...selected], policy)) return
                 await api.redoShots(id, [...selected], notes, policy)
                 setSelected(new Set())
                 setNotes('')

@@ -214,11 +214,86 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
         v.videos.set_all_modes(vid, StageMode.parse((await body(request)).get("mode")))
         return ok()
 
+    @app.post("/api/videos/{vid}/shots/estimate")
+    @guarded
+    async def estimate_shots(vid: uuid.UUID, request: Request):
+        b = await body(request)
+        selected = ids(b.get("shotIds"))
+        if not selected or len(set(selected)) != len(selected):
+            raise HTTPException(status_code=400, detail="Select one or more distinct shots")
+        valid = {row["id"] for row in v.shots.shots(vid)}
+        if not set(selected).issubset(valid):
+            raise HTTPException(status_code=400, detail="Every selected shot must belong to this video")
+        policy = str(b.get("policy") or "AUTO").upper()
+        if policy not in ("AUTO", "PREMIUM", "FREE"):
+            raise HTTPException(status_code=400, detail="Invalid image policy")
+        n = len(selected)
+        gpu = v.video_gpu
+        if gpu is not None and gpu.keyframes():
+            seconds = gpu.picture_seconds(vid, n)
+            inr = float(gpu.inr(seconds))
+            description = "FLUX.2 klein on a rented GPU pod"
+            note = "Estimate includes configured startup and may use a fallback rate; actual rental cost may differ."
+        else:
+            gemini = float(v.pricing.image_inr("1K")) * n
+            zimage = float(v.pricing.zimage_inr(n))
+            inr = max(gemini, zimage)
+            description = "Gemini or Z-Image, subject to provider routing"
+            note = "Planning estimate for the more expensive configured image route; actual provider and cost can differ."
+        return JavaJson({"shots": n, "estimatedInr": round(inr, 2), "description": description, "note": note})
+
     @app.post("/api/videos/{vid}/shots/redo")
     @guarded
     async def redo_shots(vid: uuid.UUID, request: Request):
         b = await body(request)
         return JavaJson({"workflowId": v.videos.redo_shots(vid, ids(b.get("shotIds")), b.get("notes"), b.get("policy"))})
+
+    @app.post("/api/shots/{shot_id}/sources/{index}/upload")
+    @guarded
+    async def upload_reference(shot_id: uuid.UUID, index: int, request: Request):
+        from urllib.parse import unquote
+
+        from fastapi.concurrency import run_in_threadpool
+
+        from studio.production.reference_upload import MAX_BYTES, upload
+        if request.headers.get("x-reference-cleared") != "yes":
+            raise HTTPException(status_code=400, detail="Commercial-use permission must be confirmed")
+        origin = request.headers.get("x-reference-origin")
+        if origin not in ("generated", "non-generated"):
+            raise HTTPException(status_code=400, detail="Declare whether the reference is AI generated")
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > MAX_BYTES:
+                raise HTTPException(status_code=413, detail="Reference must be at most 20 MB")
+        try:
+            result = await run_in_threadpool(
+                upload, v.shots.db, v.settings, shot_id, index, bytes(data),
+                unquote(request.headers.get("x-reference-name", "reference")),
+                unquote(request.headers.get("x-reference-clearance", "")), origin == "generated")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JavaJson(result, status_code=201)
+
+    @app.get("/api/shots/{shot_id}/source-candidates")
+    @guarded
+    def source_candidates(shot_id: uuid.UUID):
+        from studio.production.source_assets import candidates
+        return JavaJson(candidates(v.shots.db, shot_id))
+
+    @app.get("/api/shots/{shot_id}/sources")
+    @guarded
+    def source_status(shot_id: uuid.UUID):
+        from studio.production.source_assets import report, shot_report
+        return JavaJson(report(v.shots.db, shot_report(v.shots.db, shot_id), clips=True))
+
+    @app.put("/api/shots/{shot_id}/sources/{index}")
+    @guarded
+    async def bind_source(shot_id: uuid.UUID, index: int, request: Request):
+        from studio.production.source_assets import bind
+        b = await body(request)
+        bind(v.shots.db, shot_id, index, str(b.get("assetId", "")), str(b.get("clearanceNote") or ""))
+        return ok()
 
     @app.put("/api/shots/{shot_id}/prompt")
     @guarded

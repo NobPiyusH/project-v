@@ -4,14 +4,17 @@ Gemini API, the rest -> Z-Image Turbo on free Modal credits); this activity just
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
+import io
 import time
 import urllib.request
 
 import modal
 from google.genai import types
+from PIL import Image
 from temporalio import activity
 
-from workers.common import BUCKET, MEDIA_TIMEOUT_MS, exists, gemini, log, put_bytes, usage_dict, with_models
+from workers.common import BUCKET, MEDIA_TIMEOUT_MS, exists, gemini, get_bytes, log, put_bytes, usage_dict, with_models
 
 POD_MODEL_NAMES = {"zimage": "Tongyi-MAI/Z-Image-Turbo", "flux2-klein": "FLUX.2 klein 4B"}  # licence: Apache-2.0
 MODAL_BATCH = 8 # images per Modal call; heartbeat between batches
@@ -39,12 +42,30 @@ def _references(query: str) -> tuple[list, list[str]]:
 
 def _nano_banana(req: dict, job: dict) -> dict:
     t = time.time()
-    refs, credits = _references(job.get("referenceQuery") or "")
+    selected = job.get("referenceAssets") or []
+    refs, credits = [], []
+    if selected:
+        if len(selected) > 4:
+            raise RuntimeError("At most four selected references are supported")
+        for reference in selected:
+            data = get_bytes(reference["uri"])
+            if len(data) > 20 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != reference["sha256"]:
+                raise RuntimeError("Selected reference bytes do not match the approved content hash or exceed 20 MB")
+            with Image.open(io.BytesIO(data)) as image:
+                mime = Image.MIME.get(image.format)
+                image.verify()
+            if mime != reference["mimeType"] or mime not in ("image/png", "image/jpeg", "image/webp"):
+                raise RuntimeError("Selected reference image type does not match its recorded MIME type")
+            refs.append(types.Part.from_bytes(data=data, mime_type=mime))
+            credits.append(f"selected asset {reference['assetId']} sha256 {reference['sha256']}")
+    else:
+        refs, credits = _references(job.get("referenceQuery") or "")
     # Real photos teach the model what the subject really looks like; the composition stays the prompt's own.
-    contents = ([*refs, f"The image(s) above are real reference photos of {job['referenceQuery']}. Use them ONLY for "
+    contents = ([*refs, f"The image(s) above are approved visual references of {job.get('referenceQuery') or 'the subject'}. Use them ONLY for "
                  "the subject's true anatomy, shape and colours; do not copy their composition, background or "
                  "lighting.\n\n" + job["prompt"]] if refs else job["prompt"])
-    used, response = with_models(req["geminiImageModel"], lambda m: gemini().models.generate_content(
+    def generate(m):
+        return gemini().models.generate_content(
         model=m,
         contents=contents,
         config=types.GenerateContentConfig(
@@ -52,7 +73,16 @@ def _nano_banana(req: dict, job: dict) -> dict:
             image_config=types.ImageConfig(aspect_ratio=job.get("aspectRatio", "16:9"), image_size=job.get("imageSize", "1K")),
             http_options=types.HttpOptions(timeout=MEDIA_TIMEOUT_MS),
         ),
-    ), what=f"image {job['shotId']}")
+    )
+    if req.get("singleAttempt"):
+        models = [m.strip() for m in req["geminiImageModel"].split(",") if m.strip()]
+        if not models:
+            raise ValueError("No image model configured")
+        used = models[0]
+        from workers import gemini_pool
+        response = gemini_pool.execute(lambda: generate(used), f"image {job['shotId']}", single_attempt=True)
+    else:
+        used, response = with_models(req["geminiImageModel"], generate, what=f"image {job['shotId']}")
     for part in response.candidates[0].content.parts:
         if part.inline_data and (part.inline_data.mime_type or "").startswith("image"):
             mime = part.inline_data.mime_type
@@ -69,6 +99,8 @@ def _safe(fn, req, job):
     try:
         return fn(req, job)
     except Exception as e:  # one bad shot must not lose the whole batch
+        log.warning("keyframe_failed video=%s shot=%s provider=%s error_type=%s", req.get("videoId"), job.get("shotId"),
+                    job.get("provider"), type(e).__name__)
         return {"shotId": job["shotId"], "uri": None, "provider": job["provider"], "error": f"{type(e).__name__}: {e}"[:500]}
 
 
@@ -78,6 +110,7 @@ def generate_keyframes(req: dict) -> dict:
              jobs:[{shotId, attempt, provider: gemini_api|modal_zimage, prompt, width, height, aspectRatio, imageSize, seed}]}
     -> {results:[{shotId, uri, provider, model, seed, seconds, usage, error}], modalGpuSeconds}"""
     jobs = req["jobs"]
+    log.info("keyframe_batch_started video=%s count=%d single_attempt=%s", req.get("videoId"), len(jobs), bool(req.get("singleAttempt")))
     results: list[dict] = []
 
     gem_jobs = [j for j in jobs if j["provider"] == "gemini_api"]
@@ -115,6 +148,8 @@ def generate_keyframes(req: dict) -> dict:
             results.append(f.result())
             activity.heartbeat(len(results))
 
+    log.info("keyframe_batch_finished video=%s completed=%d failed=%d", req.get("videoId"),
+             sum(bool(r.get("uri")) for r in results), sum(not r.get("uri") for r in results))
     return {"results": results, "modalGpuSeconds": round(modal_seconds, 2), "podGpuSeconds": round(pod_seconds, 2)}
 
 

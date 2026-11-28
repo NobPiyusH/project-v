@@ -62,7 +62,7 @@ def estimate(v: Any, imp: ImportedPlan) -> dict[str, Any]:
     if v.video_gpu is not None and v.video_gpu.clips(DRAFT):
         sec = v.video_gpu.clip_seconds(uuid.uuid4(), jobs)
         inr = float(v.video_gpu.inr(sec))
-        where = "a rented GPU pod at the cheapest live price"
+        where = "a rented GPU pod (live quote if available; otherwise a configured fallback estimate)"
     else:
         sec = vs.gpu_seconds(jobs, DRAFT)
         inr = float(v.pricing.modal_gpu_inr("H100", sec))

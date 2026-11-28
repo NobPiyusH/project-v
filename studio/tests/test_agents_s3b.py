@@ -92,6 +92,50 @@ def test_director_prompt_beats_pacing_lines_and_optional_lane_rules():
     assert DIAGRAM_RULE in system and STOCK_RULE in system and "cinematic pacing" in system and "(0.50 s)" in system
 
 
+@pytest.mark.parametrize("end_state", ["broken into droplets above the soil", "  SUSPENDED above the soil ", None])
+def test_director_requires_visible_change_in_raindrop_shot(end_state):
+    event = None if end_state is None else {
+        "subject": "A raindrop", "action": "hits the soil", "startState": "suspended above the soil", "endState": end_state,
+    }
+
+    class RaindropLlm:
+        def call(self, video_id, purpose, system, user, tp, preferred):
+            assert "Camera movement alone does not count" in system
+            return tp.model_validate({"shots": [{
+                "cameraMove": "static", "visibleEvent": event, "motionPrompt": "Locked macro camera at ground level.",
+            }]})
+
+    director = DirectorAgent(RaindropLlm(), presets())
+    args = ("v", plan(duration=5), Concept(logline="A raindrop in a meadow at night"), [], 0, 5, None)
+    if end_state is None or end_state.strip().casefold() == "suspended above the soil":
+        with pytest.raises(ValueError, match="Shot 1 needs a visible"):
+            director.plan(*args)
+    else:
+        result = director.plan(*args)
+        assert len(result.shots) == 1
+        assert result.shots[0].motionPrompt == (
+            "A raindrop: starts suspended above the soil, hits the soil, ends broken into droplets above the soil. "
+            "Locked macro camera at ground level."
+        )
+
+
+def test_director_accepts_a_quiet_reaction_without_a_physical_event():
+    class ReactionLlm:
+        def call(self, video_id, purpose, system, user, tp, preferred):
+            return tp.model_validate({"shots": [{
+                "intent": {"purpose": "reaction", "reviewCriterion": "The viewer reads hesitation in the held gaze."},
+                "assetPlan": {"assets": [{"kind": "generated", "role": "final",
+                                         "requirement": "A held reaction shot", "rightsCheck": "record_provenance"}],
+                              "continuityAnchor": "the performer's face and wardrobe"},
+                "cameraMove": "static",
+                "motionPrompt": "Hold on the face.",
+            }]})
+
+    result = DirectorAgent(ReactionLlm(), presets()).plan("v", plan(duration=5), Concept(), [], 0, 5, None)
+    assert result.shots[0].motionPrompt == "Hold on the face."
+    assert result.shots[0].intent.purpose == "reaction"
+
+
 def test_planned_shot_lane_helpers():
     assert PlannedShot(lane="Diagram").diagram() and PlannedShot(lane="stock").stock() and not PlannedShot().stock()
 
@@ -199,3 +243,105 @@ def test_research_refuses_without_a_key_or_when_the_claude_cap_is_reached():
         ClaudeResearcher(FakeClaude([], configured=False), Ledger(), Budget(), p).research("v", REQ)
     with pytest.raises(RuntimeError, match="monthly cap reached"):
         ClaudeResearcher(FakeClaude([]), Ledger(), Budget(ok=False), p).research("v", REQ)
+
+
+@pytest.mark.parametrize("purpose,lane,criterion,event", [
+    ("evidence", "stock", "The dated archive shows the launch being discussed.", None),
+    ("explanation", "diagram", "The viewer can follow current from battery through switch to lamp.", None),
+    ("establishing", "ai_video", "The product shape and markings stay consistent.", None),
+    ("action", "ai_video", "The drop falls, hits and visibly scatters.",
+     {"subject": "A drop", "action": "hits the soil", "startState": "above soil", "endState": "scattered droplets"}),
+])
+def test_documentary_explainer_ad_and_short_keep_their_review_intent(purpose, lane, criterion, event):
+    class SampleLlm:
+        def call(self, video_id, stage, system, user, tp, preferred):
+            assert "reviewCriterion" in system
+            assert "assetPlan" in system and "rightsCheck" in system
+            final_kind = {"stock": "archive", "diagram": "diagram"}.get(lane, "generated")
+            rights = "verify_public_domain" if final_kind == "archive" else "record_provenance"
+            return tp.model_validate({"shots": [{
+                "intent": {"purpose": purpose, "reviewCriterion": criterion},
+                "assetPlan": {"assets": [{"kind": final_kind, "role": "final", "requirement": criterion,
+                                         "rightsCheck": rights}]},
+                "lane": lane, "visibleEvent": event, "cameraMove": "static",
+                "keyframePrompt": "A clear starting frame.", "motionPrompt": "Hold the framing.",
+                "footageQuery": "Apollo launch archive" if lane == "stock" else None,
+            }]})
+
+    result = DirectorAgent(SampleLlm(), presets(), diagram_lane=True, stock_lane=True).plan(
+        "v", plan(duration=4), Concept(), [], 0, 4, None,
+    )
+    shot = result.shots[0]
+    assert shot.lane == lane
+    assert shot.intent.reviewCriterion == criterion
+    assert shot.intent.purpose == purpose
+    assert shot.assetPlan.assets[0].role == "final"
+    assert (shot.visibleEvent is not None) == (purpose == "action")
+
+
+def test_an_explicit_action_intent_still_requires_an_event():
+    class MissingActionLlm:
+        def call(self, video_id, stage, system, user, tp, preferred):
+            return tp.model_validate({"shots": [{
+                "intent": {"purpose": "action", "reviewCriterion": "Show the drop hitting soil."},
+                "assetPlan": {"assets": [{"kind": "generated", "role": "final",
+                                         "requirement": "A visible drop impact", "rightsCheck": "record_provenance"}]},
+                "lane": "ai_video",
+            }]})
+
+    with pytest.raises(ValueError, match="needs a visible event"):
+        DirectorAgent(MissingActionLlm(), presets()).plan("v", plan(), Concept(), [], 0, 5, None)
+
+
+@pytest.mark.parametrize("lane,message", [
+    ("stock", "stock footage lane enabled"),
+    ("diagram", "diagram lane enabled"),
+    ("simulation", "unsupported production method"),
+])
+def test_unavailable_production_methods_are_not_silently_generated(lane, message):
+    class UnsupportedLlm:
+        def call(self, video_id, stage, system, user, tp, preferred):
+            return tp.model_validate({"shots": [{
+                "intent": {"purpose": "explanation", "reviewCriterion": "The mechanism is accurate."},
+                "assetPlan": {"assets": [{"kind": "generated", "role": "final",
+                                         "requirement": "An accurate mechanism", "rightsCheck": "record_provenance"}]},
+                "lane": lane,
+            }]})
+
+    with pytest.raises(ValueError, match=message):
+        DirectorAgent(UnsupportedLlm(), presets()).plan("v", plan(), Concept(), [], 0, 5, None)
+
+
+def test_director_rejects_a_missing_or_mismatched_asset_plan():
+    class SourceLlm:
+        def __init__(self, asset_plan):
+            self.asset_plan = asset_plan
+
+        def call(self, video_id, stage, system, user, tp, preferred):
+            return tp.model_validate({"shots": [{
+                "intent": {"purpose": "evidence", "reviewCriterion": "The archive shows the event."},
+                "assetPlan": self.asset_plan, "lane": "stock",
+            }]})
+
+    director = lambda assets: DirectorAgent(SourceLlm(assets), presets(), stock_lane=True)  # noqa: E731
+    args = ("v", plan(), Concept(), [], 0, 5, None)
+    with pytest.raises(ValueError, match="needs an asset plan"):
+        director(None).plan(*args)
+    with pytest.raises(ValueError, match="exactly one final asset"):
+        director({"assets": [{"kind": "archive", "role": "reference", "requirement": "Dated source",
+                              "rightsCheck": "verify_public_domain"}]}).plan(*args)
+    with pytest.raises(ValueError, match="does not match its stock lane"):
+        director({"assets": [{"kind": "generated", "role": "final", "requirement": "Synthetic archive",
+                              "rightsCheck": "record_provenance"}]}).plan(*args)
+
+
+def test_asset_plan_preserves_multiple_sources_and_continuity():
+    from studio.agents.types import AssetPlan
+
+    assets = AssetPlan.model_validate({"assets": [
+        {"kind": "generated", "role": "final", "requirement": "Rebuilt environment", "rightsCheck": "record_provenance"},
+        {"kind": "archive", "role": "reconstruction_input", "requirement": "Owned room photos", "rightsCheck": "verify_owner_clearance"},
+        {"kind": "owner_asset", "role": "control", "requirement": "Gray box performance", "rightsCheck": "verify_owner_clearance"},
+    ], "continuityAnchor": "room geometry"})
+    assert assets.problem("ai_video") is None
+    assert [a.role for a in assets.assets] == ["final", "reconstruction_input", "control"]

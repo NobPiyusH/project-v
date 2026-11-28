@@ -206,7 +206,8 @@ def has_alternative() -> bool:
     return bool(getattr(_local, "alternative", False))
 
 
-def execute(fn, what: str, *, pool: list[Project] | None = None, hp: Health | None = None):
+def execute(fn, what: str, *, pool: list[Project] | None = None, hp: Health | None = None,
+            single_attempt: bool = False):
     """Runs fn() on the first eligible project; on RPM/TPM/temporary errors applies the cooldown and retries the SAME
     fn (same model, config, prompt, parts) on the next eligible project. Other errors are raised unchanged."""
     pool = projects() if pool is None else pool
@@ -215,6 +216,8 @@ def execute(fn, what: str, *, pool: list[Project] | None = None, hp: Health | No
         return fn()
     outcomes, failovers = [], 0
     eligible = [p for p in pool if hp.available(p.project_id)]
+    if single_attempt:
+        eligible = eligible[:1]
     for i, p in enumerate(eligible):
         _local.key = p.keys[(int(time.time()) // 60) % len(p.keys)]  # keys of one project share its quota
         _local.project = p.project_id
@@ -232,7 +235,7 @@ def execute(fn, what: str, *, pool: list[Project] | None = None, hp: Health | No
                              "class": cls, "cooldownSec": round(cool, 1)})
             log.warning("Gemini %s on project %s: %s (status %s), cooldown %.0fs", what, p.project_id, cls,
                         getattr(e, "code", None), cool)
-            if cls not in FAILOVER:
+            if single_attempt or cls not in FAILOVER:
                 raise
             failovers += 1
             if failovers > MAX_FAILOVERS:
