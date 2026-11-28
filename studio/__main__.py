@@ -15,7 +15,9 @@ def main() -> int:
     import uvicorn
 
     from studio.config import Settings
+    from studio.logsetup import setup
 
+    setup("studio")  # without this every studio message (stages, holds, failures) was dropped
     s = Settings.from_env()
     uvicorn.run("studio.api.app:create_app", factory=True, host="127.0.0.1", port=s.port, log_level="info")
     return 0

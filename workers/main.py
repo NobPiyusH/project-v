@@ -42,6 +42,14 @@ MEDIA_TASK_QUEUE = "projectv-media"
 async def main() -> None:
     load_dotenv()  # reads .env in the repo root; values are never logged
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Also keep a file: the start script runs this worker hidden, and its output used to go nowhere (29 Nov 2026).
+    from logging.handlers import RotatingFileHandler
+
+    log_dir = os.environ.get("LOG_DIR") or (r"E:\project-data\logs" if os.path.isdir(r"E:\project-data") else "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    fh = RotatingFileHandler(os.path.join(log_dir, "media-worker.log"), maxBytes=10_000_000, backupCount=5, encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(fh)
     ensure_bucket()
     modal_billing.start()  # Modal credit + spend for the dashboard, every 10 min
     target = os.getenv("TEMPORAL_TARGET", "localhost:7233")

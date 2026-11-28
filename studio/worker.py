@@ -68,7 +68,9 @@ def main(env: dict[str, str] | None = None) -> int:
     if not enabled(env):
         print("Not starting: STUDIO_TEMPORAL_WORKER=false.")
         return 2
-    logging.basicConfig(level=logging.INFO)
+    from studio.logsetup import setup
+
+    setup("studio-worker")
     asyncio.run(run(Settings.from_env()))
     return 0
 

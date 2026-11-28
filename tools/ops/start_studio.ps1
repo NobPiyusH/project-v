@@ -60,7 +60,8 @@ if (-not $NoWorker) {
     if ($running) { Say 'python worker already running' }
     else {
         Say 'starting the Python media worker'
-        Start-Process -WindowStyle Hidden -FilePath 'uv' -ArgumentList 'run', 'python', '-m', 'workers.main' -WorkingDirectory $repo
+        Start-Process -WindowStyle Hidden -FilePath 'uv' -ArgumentList 'run', 'python', '-m', 'workers.main' -WorkingDirectory $repo `
+            -RedirectStandardOutput "$repo\media-worker.out.log" -RedirectStandardError "$repo\media-worker.err.log"
     }
 }
 Say 'done. Check http://localhost:8080/api/system and the dashboard.'
