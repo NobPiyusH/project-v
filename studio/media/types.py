@@ -516,6 +516,7 @@ class AssemblyRequest:
     output_height: int = 0  # 0 = default 1080p master; 1440; 2160
     credits: list[str] | None = None
     quality_gate: bool = False  # run the free quality gate (tiers 1-2) on the master after the edit
+    sound_plan: dict | None = None  # the AUDIO stage's beds and cues (studio/production/sound_stage.py); None = ambience per shot sfxQuery as before
 
 
 @dataclass

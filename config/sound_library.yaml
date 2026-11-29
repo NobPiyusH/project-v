@@ -1,0 +1,26 @@
+# The studio's own free sounds for the AUDIO stage (studio/production/sound_stage.py): CC0 recordings already on the laptop. A scene's sfxQuery
+# picks the bed whose keywords match it best; a shot with a visible event gets the cue whose keywords match its action (default: the first cue).
+# Nothing here is paid. A query that matches nothing falls back to Freesound (free key, CC0 / CC BY only) and then to a quiet procedural
+# wind + rumble bed, so the mix never has a silent gap. Add a file: put it under `root`, list it here with its licence and source.
+root: 'E:\project-data\outputs\ant-redo\snd'   # sources: SOURCES.md in that folder (all CC0, freesound via Openverse, 25 Nov 2026)
+sounds:
+  - file: night.mp3
+    use: bed
+    keywords: [night, evening, backyard, garden, insects, quiet, suburb, dark, ambience]
+    credit: '"Night Ambience 01 - Aug 2 2013 - Back Yard" (freesound 195969, CC0)'
+  - file: crickets.mp3
+    use: bed
+    keywords: [crickets, cicadas, forest, jungle, insects, nature, woods, summer]
+    credit: '"Forest at night, crickets, cicadas and insects" (freesound 328293, CC0)'
+  - file: grasswind.mp3
+    use: bed
+    keywords: [wind, grass, breeze, field, meadow, plain, hill, outdoor, open]
+    credit: '"GRASS IN THE WIND" (freesound 135870, CC0)'
+  - file: raindrops.mp3
+    use: [bed, cue]
+    keywords: [rain, raindrop, drops, drip, splash, water, puddle, pour, wet, storm]
+    credit: '"Big rain drops (2)" (freesound 396483, CC0)'
+  - file: thump.mp3
+    use: cue
+    keywords: [thump, step, footstep, impact, hit, land, fall, drop, knock, slam, boom, heartbeat]
+    credit: '"Single Hearbeat (Deep Bass Kick)" (freesound 217456, CC0)'

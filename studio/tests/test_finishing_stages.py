@@ -115,7 +115,10 @@ def test_the_voice_running_past_the_pictures_holds_the_last_shot(world):
                                        "audioAssetId": str(uuid.uuid4())}], "lineStarts": {"0": 0.4}}
     db.execute("UPDATE script SET beat_sheet_json = CAST(%(b)s AS jsonb) WHERE video_id = %(v)s", {"b": json.dumps(script), "v": video})
     req = assembly.assembly_request(video)
-    assert req.output_height == 1440 and req.shots[0].sfx_query == "rain"
+    assert req.output_height == 1440 and req.shots[0].sfx_query == "rain" and req.sound_plan is None, "no AUDIO stage yet: the old ambience"
+    db.execute("UPDATE video SET plan_json = plan_json || CAST(%(p)s AS jsonb) WHERE id = %(v)s",
+               {"p": json.dumps({"soundPlan": {"totalSec": 3.0, "beds": [{"query": "rain"}], "cues": []}}), "v": video})
+    assert assembly.assembly_request(video).sound_plan["beds"] == [{"query": "rain"}], "the AUDIO stage's plan goes to the edit"
     assert req.narration[0].start_sec == 0.4 and req.narration[0].text == "Long line."
     assert req.shots[0].duration_sec == pytest.approx(6.4 + 1.5) and req.total_sec == pytest.approx(7.9)
 

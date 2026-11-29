@@ -28,6 +28,7 @@ from studio.production.producer import ProducerService
 from studio.production.read_model import ProductionReadModel
 from studio.production.shot_stage import ShotStage, StockStage
 from studio.production.sky_stage import SkyLayerStage
+from studio.production.sound_stage import SoundStage
 from studio.production.stages_m2a import AnimaticStage, MusicStage, ResearchStage, StoryStage, VoiceStage
 from studio.production.support import ProductionDeps
 from studio.production.video_gpu import VideoGpu
@@ -134,7 +135,8 @@ def build_video_context(db: Db, s: Settings, *, llm: Any = None, gateway: Any = 
     researcher = researcher or ClaudeResearcher(ClaudeChat(s.anthropic_api_key), ledger, budget, pricing)
     control = ControlActivities(db, planner, researcher=researcher, inspector=inspector, creative=creative, research=research, story=story, music=music,
                                 voice=voice, shots=shots, stock=stock, animatic=animatic, video=video, footage=footage, assembly=assembly, finish=finish,
-                                sharpen=sharpen, clip_progress=clip_progress, moon=moon, interpolate=interpolate, sky=SkyLayerStage(deps))
+                                sharpen=sharpen, clip_progress=clip_progress, moon=moon, interpolate=interpolate, sky=SkyLayerStage(deps),
+                                sound=SoundStage(deps, s.config_dir / "sound_library.yaml", _flag("AUDIO_ELEVENLABS_SFX")))
     producer_acts = ProducerActivities(producer, voice)
     videos = VideoService(db, gateway, producer)
     return VideoContext(s, db, pricing, budget, ledger, presets, assets, media_urls or _lazy_urls(s), planner,

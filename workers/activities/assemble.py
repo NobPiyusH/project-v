@@ -18,7 +18,7 @@ from pathlib import Path
 from temporalio import activity
 
 from workers import groq_whisper
-from workers.activities import sfx
+from workers.activities import sfx, sound_plan
 from workers.activities.mixing import mix_audio
 from workers.common import beat as _beat
 from workers.common import download, log, media_duration, put_file, run_ffmpeg, workdir
@@ -256,8 +256,12 @@ def assemble_video(req: dict) -> dict:
         run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(picture)])
         total = media_duration(picture)
 
-        # Sound effects (Freesound, CC0 / CC BY) for shots with an sfxQuery; none without a key.
-        fx, sfx_credits = sfx.fetch(sfx.segments(shots), tmp)
+        # Sound: the AUDIO stage's plan (beds edge to edge, event cues; studio CC0 library, Freesound, procedural), else, for videos whose
+        # AUDIO stage has not run, the old per-shot ambience (Freesound, CC0 / CC BY) for shots with an sfxQuery; none without a key.
+        if req.get("soundPlan"):
+            fx, sfx_credits = sound_plan.entries(req["soundPlan"], total, tmp)
+        else:
+            fx, sfx_credits = sfx.fetch(sfx.segments(shots), tmp)
         mix = mix_audio(req.get("narration") or [], req.get("musicUri"), total, tmp, tmp / "mix.wav",
                         lufs=-14.0, true_peak=-1.0, two_pass=True, sfx=fx)
         _beat("mix")

@@ -33,7 +33,7 @@ PAID_STAGES: dict[str, str] = {
 PAID_WHEN_BUILT: dict[str, str] = {
     "UPSCALE": "GPU upscaling and smoothing on a rented pod (asks you first)",
     "TAKE_SELECTION": "AI pick of the best take (not built yet)",
-    "AUDIO": "Final audio mix (not built yet)",
+    "AUDIO": "Sound plan: ambience beds and event cues from free CC0 sounds; the edit mixes them (free; ElevenLabs effects stay off)",
     "PACKAGING": "Captions, titles and thumbnails (not built yet)",
 }
 HOLDABLE: dict[str, str] = {**PAID_STAGES, **PAID_WHEN_BUILT}

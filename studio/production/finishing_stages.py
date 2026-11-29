@@ -217,8 +217,11 @@ class AssemblyStage(StageSupport):
                                       last.sfx_query))
             end = needed
         music = self.db.rows("SELECT a.uri_hot FROM music_cue m JOIN asset a ON a.id = m.asset_id WHERE m.video_id = %(v)s", {"v": video_id})
+        sp = self.db.rows("SELECT plan_json -> 'soundPlan' AS sp FROM video WHERE id = %(v)s", {"v": video_id})
+        sound = sp[0]["sp"] if sp else None
         return AssemblyRequest(str(video_id), plan.title, plan.aspectRatio, plan.language, plan.narration != "none", shots, narration,
-                               music[0]["uri_hot"] if music else None, round3(end), self.output_height, self.stock_credits(video_id), self.quality_gate)
+                               music[0]["uri_hot"] if music else None, round3(end), self.output_height, self.stock_credits(video_id), self.quality_gate,
+                               json.loads(sound) if isinstance(sound, str) else sound)
 
     def save_master(self, video_id: uuid.UUID, r: AssemblyResult) -> StageResult:
         # Sound-effect credits (Freesound CC BY needs the author) travel with the master for the video description.

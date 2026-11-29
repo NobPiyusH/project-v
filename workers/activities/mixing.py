@@ -40,12 +40,14 @@ def _graph(narration: list[dict], music: Path | None, total: float, tmp: Path,
         bed.append("[mus]")
     for k, fx in enumerate(sfx or []):
         idx = inputs.count("-i")  # input number; sfx inputs carry extra -stream_loop args, so count -i, not len/2
-        inputs += ["-stream_loop", "-1", "-i", str(fx["path"])]  # short sounds loop to fill their segment
+        loop = fx.get("loop", True)  # ambience loops to fill its segment; a cue plays once
+        inputs += (["-stream_loop", "-1"] if loop else []) + ["-i", str(fx["path"])]
         dur, ms = max(0.5, float(fx["durationSec"])), int(float(fx["startSec"]) * 1000)
         fade = min(0.6, dur / 4)
+        fade_in = float(fx.get("fadeIn", fade))
         filters.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{dur:.3f},"
-                       f"afade=t=in:d={fade:.2f},afade=t=out:st={dur - fade:.3f}:d={fade:.2f},"
-                       f"volume={SFX_VOLUME},adelay={ms}|{ms},apad,atrim=0:{total:.3f}[fx{k}]")
+                       f"afade=t=in:d={fade_in:.2f},afade=t=out:st={dur - fade:.3f}:d={fade:.2f},"
+                       f"volume={float(fx.get('volume', SFX_VOLUME)):.3f},adelay={ms}|{ms},apad,atrim=0:{total:.3f}[fx{k}]")
         bed.append(f"[fx{k}]")
     if bed:
         if len(bed) > 1:

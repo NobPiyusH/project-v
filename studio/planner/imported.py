@@ -39,6 +39,7 @@ class ImportedBeat(BaseModel):
     intent: ShotIntent | None = None
     assetPlan: AssetPlan | None = None  # noqa: N815
     soundMoment: bool = False  # noqa: N815
+    sfxQuery: str | None = None  # noqa: N815  2-4 words for the scene's ambience bed (AUDIO stage); e.g. "night city rain"
     motion: dict | None = None  # staged-sampler settings (workers/pod/server.py MOTION_LIMITS) for this beat's clip
     motionPrompt: str | None = None  # noqa: N815  what moves in the clip, in video-model words; None = built from the visible event + picture prompt
     skyPlate: str | None = None  # noqa: N815  local PNG laid over the clip's sky (SKY_LAYER), under E:\project-data or the repo
@@ -104,7 +105,7 @@ class ImportedPlan(BaseModel):
                              motionPrompt=b.motionPrompt or (b.visibleEvent.motion_prompt(b.prompt) if b.visibleEvent else b.prompt),
                              priority="hero" if i == 0 else "standard",
                              characterIds=b.characterIds, locationIds=b.locationIds, continuity=b.continuity, claims=b.claims,
-                             motion=b.motion, skyPlate=b.skyPlate)
+                             motion=b.motion, skyPlate=b.skyPlate, sfxQuery=b.sfxQuery)
                  for i, b in enumerate(self.beats)]
         return ShotPlan(shots=shots, bank=self.bank)
 
@@ -155,7 +156,8 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
                                       soundMoment=source_beat.get("soundMoment", False),
                                       motionPrompt=(source_beat.get("motionPrompt") or "").strip() or None,
                                       motion=source_beat.get("motion"),
-                                      skyPlate=(source_beat.get("skyPlate") or "").strip() or None))
+                                      skyPlate=(source_beat.get("skyPlate") or "").strip() or None,
+                                      sfxQuery=(source_beat.get("sfxQuery") or "").strip() or None))
         offset += sc.lengthSec if sc.lengthSec is not None else sum((b.durationSec or 5.0) for b in scene_beats)
     if not beats:
         problems.append("plan has no beats")

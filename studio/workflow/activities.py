@@ -74,7 +74,7 @@ class ControlActivities:
 
     def __init__(self, db: Any, planner: Any, *, researcher: Any, inspector: Any, creative: Any, research: Any, story: Any, music: Any, voice: Any,
                  shots: Any, stock: Any, animatic: Any, video: Any, footage: Any, assembly: Any, finish: Any, sharpen: Any,
-                 clip_progress: ClipProgress | None = None, moon: Any = None, interpolate: Any = None, sky: Any = None):
+                 clip_progress: ClipProgress | None = None, moon: Any = None, interpolate: Any = None, sky: Any = None, sound: Any = None):
         self.db, self.planner, self.researcher = db, planner, researcher
         self.inspector, self.creative = inspector, creative
         self.research_stage, self.story, self.music, self.voice = research, story, music, voice
@@ -84,6 +84,7 @@ class ControlActivities:
         self.moon = moon
         self.interpolate = interpolate
         self.sky = sky
+        self.sound = sound  # AUDIO: the sound plan the edit mixes (studio/production/sound_stage.py)
 
     # ---- plan and placeholder stages
 
@@ -104,7 +105,10 @@ class ControlActivities:
         return stage_result_json(StageResult(summary, artifact_json, outcome.stages))
 
     def run_stage(self, video_id: str, stage: str, owner_notes: str | None, attempt: int) -> dict[str, Any]:
-        """Placeholder for stages that have no real work yet (Publish and similar): the backbone (modes, approvals, restarts) is real."""
+        """Placeholder for stages that have no real work yet (Publish and similar): the backbone (modes, approvals, restarts) is real.
+        AUDIO is real when the sound stage is wired: it writes the sound plan the edit mixes."""
+        if stage == "AUDIO" and self.sound is not None:
+            return stage_result_json(self.sound.plan(_id(video_id), owner_notes))
         st = Stage[stage]
         artifact: dict[str, Any] = {"placeholder": True, "stage": st.name, "willDo": st.description}
         if owner_notes is not None and owner_notes.strip():
