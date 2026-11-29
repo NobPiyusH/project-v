@@ -258,7 +258,7 @@ pricing:
     totalCapUsd: 20              # all rented GPUs together per month (owner, 22 Nov 2026: 20, was 8)
     dailyCapUsd: 3.50            # all studio GPU spend per UTC day, booked rentals + the running pod (owner's standing cap 3.50 on 21 Nov 2026; 5.00 and 10.00 while testing on 21-22 Nov; back to 3.50 on 25 Nov 2026 for the first live Short); 0 = off
     providers:
-      runpod:     { monthlyCapUsd: 15 }  # owner: 15 ("Yes, raise to $15", 29 Nov 2026, for the real-life motion test; was 12 since 22 Nov, 8 before); other providers stay 0 until they have an adapter and a key
+      runpod:     { monthlyCapUsd: 20 }  # owner: 20 ("raise : runpod limit to 20 $", 29 Nov 2026, for Strange Lab GPU renders; 15 earlier that day, 12 since 22 Nov, 8 before); other providers stay 0 until they have an adapter and a key
       # JarvisLabs (adapter built 22 Nov 2026 on the Python SDK; unproven until its canary passes, see docs/jarvislabs-provider-notes.md). Cap 0 = blocked: raise it
       # only when the owner approves the canary. GPU type names follow the CLI docs and are not verified live.
       jarvislabs:
