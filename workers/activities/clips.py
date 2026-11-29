@@ -42,9 +42,10 @@ def _post(url: str, body: dict) -> None:
         log.debug("progress post failed: %s", e)
 
 
-def _stop_requested(base: str, video_id: str) -> bool:
+def _stop_requested(base: str, video_id: str, next_shot: str | None = None) -> bool:
     try:
-        with urllib.request.urlopen(f"{base}/api/internal/clips/{video_id}/stop", timeout=5) as r:
+        query = f"?nextShot={next_shot}" if next_shot else ""
+        with urllib.request.urlopen(f"{base}/api/internal/clips/{video_id}/stop{query}", timeout=5) as r:
             return bool(json.load(r).get("stop"))
     except Exception:
         return False
@@ -356,7 +357,7 @@ def _pod(req: dict, base: str, video_id: str) -> tuple[list[dict], bool]:
     made: dict[int, bytes] = {}
     failed: set[int] = set()
     for i, (j, _) in enumerate(jobs):
-        if _stop_requested(base, video_id):
+        if _stop_requested(base, video_id, j.get("shotId")):  # the owner's Stop, or the next clip would pass the video's budget
             clips += [_stopped(x) for x, _ in jobs[i:]]
             return clips, True
         _report(base, video_id, jobs[i:], clips, {}, len(jobs))

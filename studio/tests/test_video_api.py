@@ -139,7 +139,7 @@ def test_shots_clips_footage_and_script_lines(a):
     assert a.c.post(f"/api/videos/{video}/shots/{shot}/footage", json={}).status_code == 409, "give search words or pick a clip"
     assert a.c.delete(f"/api/shots/{shot}/footage").status_code == 200
     assert a.c.post(f"/api/videos/{video}/clips/stop").status_code == 200 and a.v.clip_progress.stop_requested(video)
-    assert a.c.get(f"/api/internal/clips/{video}/stop").json() == {"stop": True}
+    assert a.c.get(f"/api/internal/clips/{video}/stop").json() == {"stop": True, "reason": "owner"}
     assert a.c.post("/api/internal/clips/progress", json={"videoId": str(video), "clips": [{"shotId": "s"}], "finished": True}).status_code == 200
     assert a.c.get(f"/api/videos/{video}/clips/progress").json()["finished"] is True
     assert a.c.get(f"/api/internal/clips/{video}/stop").json() == {"stop": False}, "a finished batch clears the stop"

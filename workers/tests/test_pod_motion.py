@@ -1,6 +1,6 @@
 """Staged sampler for Fun Camera clips (29 Nov 2026 motion A/B): optional per-clip settings, default graph unchanged. No GPU, no network."""
 from studio.media.types import ClipJob
-from studio.production.video_stage import motion_factor
+from studio.production.video_gpu import motion_factor
 from workers.pod import server as S
 
 BASE = {"image": "aW1n", "camera": "slow_push", "prompt": "a woman stops and looks up", "seed": 7, "width": 720, "height": 1280, "frames": 81}

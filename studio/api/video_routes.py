@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import logging
 import uuid
 from decimal import Decimal
 from typing import Annotated, Any
@@ -28,6 +29,8 @@ from studio.video.attempts import Attempts
 from studio.video.revision import RevisionConflictError
 from studio.video.service import REDO_WITH, CreateVideo
 from studio.workflow.stage import Stage, StageMode
+
+log = logging.getLogger(__name__)
 
 
 def _stage(name: str) -> Stage:
@@ -451,8 +454,14 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
 
     @app.get("/api/internal/clips/{vid}/stop")
     @guarded
-    def clip_stop(vid: uuid.UUID):
-        return JavaJson({"stop": v.clip_progress.stop_requested(vid)})
+    def clip_stop(vid: uuid.UUID, nextShot: uuid.UUID | None = None):  # noqa: N803
+        if v.clip_progress.stop_requested(vid):
+            return JavaJson({"stop": True, "reason": "owner"})
+        from studio.gpu.budget_stop import next_clip_fits
+        why = next_clip_fits(v.db, v.budget, v.pricing.fx(), vid, nextShot)
+        if why is not None:
+            log.warning("clip_budget_soft_stop video=%s next_shot=%s: %s", vid, nextShot, why)
+        return JavaJson({"stop": True, "reason": "budget"} if why else {"stop": False})
 
     # ---- free real footage, image review, script lines
 

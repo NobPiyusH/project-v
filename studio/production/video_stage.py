@@ -30,7 +30,7 @@ from studio.media.wire import to_json
 from studio.planner.imported import load as load_imported
 from studio.production import camera
 from studio.production.support import ProductionDeps, StageSupport, diagram_shot
-from studio.production.video_gpu import DRAFT, FINAL, POD, VideoGpu
+from studio.production.video_gpu import DRAFT, FINAL, POD, VideoGpu, motion_factor
 from studio.routing.router import Candidate
 from studio.workflow.types import StageResult
 
@@ -467,11 +467,3 @@ class VideoStage(StageSupport):
             FROM shot s JOIN scene sc ON sc.id = s.scene_id LEFT JOIN asset a ON a.id = s.keyframe_asset_id
             WHERE sc.video_id = %(v)s ORDER BY s.ord
             """, {"v": video_id})
-
-
-def motion_factor(m: dict | None) -> float:
-    """GPU time of a staged-sampler clip relative to the default 4-step graph: a guided high-noise step (CFG > 1) runs the model twice."""
-    if not m:
-        return 1.0
-    hi, lo = int(m.get("highSteps", 2)), int(m.get("lowSteps", 2))
-    return (hi * (2 if float(m.get("highCfg", 1.0)) > 1 else 1) + lo) / 4

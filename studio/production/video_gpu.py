@@ -34,7 +34,7 @@ POD = "gpu_pod"  # the routing/provider id of the rented-pod route (config/provi
 DRAFT = "draft"
 FINAL = "final"
 REFERENCE_PIXELS = 480.0 * 832.0  # the size the pod's seconds-per-81-frames figure was measured at (Dream Shorts); scaling is an estimate
-CAMERA_SECONDS_PER_81 = 220.0  # Fun Camera 720x1280, 81 frames on a 4090: about 3.5 min a beat (motion block 25 Nov 2026; an estimate, not a quote)
+CAMERA_SECONDS_PER_81 = 340.0  # Fun Camera 720x1280, 81 frames, default fast graph: measured 5.6 min on an A6000 (29 Nov 2026; a 4090 was ~3.5 min)
 CAMERA_SETUP_SECONDS = 360.0  # the camera job fetches the Fun Camera experts, LoRAs and text encoder (about 38 GB) before its first beat
 PIXEL_EXPONENT = 1.75  # Modal H100 measured 30 s (480p) vs 133 s (720p) per 81 frames: 2.3x the pixels took 4.4x the time. Not measured on a pod.
 
@@ -67,6 +67,15 @@ class PodGpu(Protocol):
     def release(self, video_id: uuid.UUID, why: str) -> None: ...
 
     def last_activity(self, video_id: uuid.UUID) -> datetime | None: ...
+
+
+def motion_factor(m: dict | None) -> float:
+    """GPU time of a staged-sampler clip relative to the default 4-step graph: a guided high-noise step (CFG > 1) runs the model twice.
+    Checked on 29 Nov 2026: V1 (4 guided + 2) = 2.5x estimated, 2.3x measured (13 min vs 5.6 min on an A6000)."""
+    if not m:
+        return 1.0
+    hi, lo = int(m.get("highSteps", 2)), int(m.get("lowSteps", 2))
+    return (hi * (2 if float(m.get("highCfg", 1.0)) > 1 else 1) + lo) / 4
 
 
 def _norm(s: str | None) -> str:
@@ -111,7 +120,7 @@ class VideoGpu:
         seconds = self.gpu.clip_seconds(video_id, math.ceil(equivalent))
         cams = [j for j in jobs if j.camera]
         if cams:  # measured per beat, not scaled from the SVI figure
-            seconds += CAMERA_SETUP_SECONDS + sum(CAMERA_SECONDS_PER_81 * j.num_frames / 81.0 for j in cams)
+            seconds += CAMERA_SETUP_SECONDS + sum(CAMERA_SECONDS_PER_81 * j.num_frames / 81.0 * motion_factor(j.motion) for j in cams)
         return seconds
 
     def picture_seconds(self, video_id: uuid.UUID, pictures: int) -> float:
