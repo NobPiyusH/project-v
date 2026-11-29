@@ -246,6 +246,7 @@ pricing:
   anthropic:
     monthlyCapUsd: 8             # owner-funded (17 Nov 2026: $5 credit; $8 cap once research + concept moved to Claude): hard stop, then Gemini
     sonnet: { inputPerMTokUsd: 2.00, outputPerMTokUsd: 10.00 }   # claude-sonnet-5-5 (verify on claude.com/pricing)
+    opus: { inputPerMTokUsd: 4.00, outputPerMTokUsd: 20.00 }     # claude-opus-5-5 (Claude API reference cached 3 Nov 2026; re-verify)
     webSearchPer1000Usd: 10.00   # server-side web search, backup researcher (verify on claude.com/pricing)
   elevenlabs:
     plan: starter                # owner's PAID Starter plan since 23 Nov 2026 (commercial licence); was free on 17 Nov

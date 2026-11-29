@@ -115,7 +115,7 @@ class Llm:
 
                 def book(i: int, o: int) -> None:
                     self._ledger.record(
-                        video_id, CLAUDE, self._pricing.claude_inr(i, o), Decimal(i + o), "tokens", False,
+                        video_id, CLAUDE, self._pricing.claude_inr(i, o, m), Decimal(i + o), "tokens", False,
                         f"{purpose} ({m}, {i} in / {o} out)",
                     )
 

@@ -28,7 +28,7 @@ class Settings:
         "gemini-3.5-flash,nvidia:nvidia/nemotron-3-ultra-550b-a55b,nvidia:stepfun-ai/step-5-preview,groq:openai/gpt-oss-120b,"
         "openrouter:baidu/ernie-5.5-flash-preview:free,gemini-3.5-flash-lite,openrouter:google/gemma-4-31b-it:free"
     )
-    story_model: str = "claude:claude-sonnet-5-5"  # the Director: concept and shot plan
+    story_model: str = "claude:claude-opus-5-5"  # the Director: concept and shot plan (owner: Opus 5.5, 29 Nov 2026; was Sonnet 5.5)
     script_model: str = "openai:gpt-5.4-mini"  # the script writer (owner A/B 23 Nov 2026); SCRIPT_MODEL=claude:claude-sonnet-5-5 switches back
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"

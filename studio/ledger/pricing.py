@@ -213,8 +213,11 @@ class Pricing:
     def claude_monthly_cap_inr(self) -> Decimal:
         return self._inr(self._num(self._map(self._pricing, "anthropic"), "monthlyCapUsd"))
 
-    def claude_inr(self, input_tokens: int, output_tokens: int) -> Decimal:
-        rates = self._map(self._map(self._pricing, "anthropic"), "sonnet")
+    def claude_inr(self, input_tokens: int, output_tokens: int, model: str = "") -> Decimal:
+        """Rupee cost of one Claude call at the model family's list price (opus or sonnet; unknown models are booked as sonnet)."""
+        family = "opus" if "opus" in model else "sonnet"
+        anthropic = self._map(self._pricing, "anthropic")
+        rates = self._map(anthropic, family) if family in anthropic else self._map(anthropic, "sonnet")
         return self._inr(
             input_tokens / 1e6 * self._num(rates, "inputPerMTokUsd") + output_tokens / 1e6 * self._num(rates, "outputPerMTokUsd")
         )
