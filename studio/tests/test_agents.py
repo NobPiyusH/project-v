@@ -404,5 +404,5 @@ def test_the_script_goes_to_the_script_model_and_the_concept_to_the_story_model(
 def test_settings_default_to_openai_scripts_and_the_switch_back():
     from studio.config import Settings
 
-    assert Settings().script_model == "openai:gpt-5.4-mini" and Settings().story_model == "claude:claude-sonnet-5-5"
+    assert Settings().script_model == "openai:gpt-5.4-mini" and Settings().story_model == "claude:claude-opus-5-5"
     assert (Settings().openai_price_in_usd_per_1m, Settings().openai_price_out_usd_per_1m, Settings().inr_per_usd) == (0.75, 4.50, 90.0)
