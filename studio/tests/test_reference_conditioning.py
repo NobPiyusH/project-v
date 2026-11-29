@@ -95,3 +95,39 @@ def test_worker_sends_selected_bytes_and_fails_before_provider_on_hash_mismatch(
         assert calls[0]["contents"][0].inline_data.data == data
         assert calls[0]["contents"][0].inline_data.mime_type == "image/png"
         assert "owned-1" in result["references"][0]
+
+
+class PodGpu:
+    """A VideoGpu stand-in whose keyframes go to the pod; records whether a pod session was asked for."""
+
+    def __init__(self):
+        self.sessions = 0
+
+    def keyframes(self):
+        return True
+
+    def picture_seconds(self, video_id, n):
+        return 60.0 * n
+
+    def inr(self, sec):
+        from decimal import Decimal
+        return Decimal(sec) / 60
+
+    def one_pod_ready(self):
+        return False
+
+    def session(self, *a):
+        self.sessions += 1
+        return NS(url="http://pod", ready_timeout_seconds=60)
+
+
+def test_on_the_pod_a_shot_with_a_reference_goes_to_gemini_and_rents_no_pod(scratch_db):
+    """29 Nov 2026: FLUX on the pod cannot take a reference picture (the Blender ring render); that shot goes to Gemini alone."""
+    video, shot, asset = prepare(scratch_db)
+    gpu = PodGpu()
+    stage = ShotStage(make_deps(scratch_db), video_gpu=gpu)
+    request = stage.shot_keyframe_request(video, [shot], None, ImagePolicy.AUTO)
+    assert request.jobs[0].provider == "gemini_api" and request.jobs[0].reference_assets[0]["assetId"] == str(asset)
+    assert gpu.sessions == 0  # nothing left for the pod: no pod rented
+    quote = stage.redo_quote_jobs(video, [shot], ImagePolicy.AUTO)
+    assert quote[0]["provider"] == "gemini_api" and quote[0]["model"] is None

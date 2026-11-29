@@ -217,7 +217,59 @@ def validate_doc(doc: dict[str, Any]) -> dict[str, Any]:
             warnings.append(f"Beat {i} has no narration or marked sound moment.")
         if imp.video.format == "short" and not 2 <= beat.durationSec <= 4:
             warnings.append(f"Beat {i} is {beat.durationSec:g} s. Aim for 2–4 s in Shorts.")
+    warnings += lookalike_warnings(imp.beats) + static_wording_warnings(imp.beats) + event_gap_warnings(imp.beats)
     return {"ok": not problems, "problems": problems, "warnings": warnings, "narration": nc}
+
+
+_STOP = frozenset(["a", "an", "the", "of", "in", "on", "at", "to", "and", "or", "with", "from", "into", "over", "under", "by", "for", "is", "are", "as", "its", "it", "this", "that", "very", "slow", "slowly", "camera", "shot", "frame", "cinematic", "realistic", "photorealistic", "4k", "8k", "vertical", "lighting", "light", "soft"])
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in "".join(c.lower() if c.isalnum() else " " for c in text).split() if len(w) > 2 and w not in _STOP}
+
+
+def lookalike_warnings(beats: list[ImportedBeat], limit: float = 0.7) -> list[str]:
+    """Two beats whose pictures are described with mostly the same words come out as near-identical keyframes (the ant film's 18 versions
+    of one dark meadow, 25 Nov 2026), and no camera move makes anything happen between them. Word overlap of the keyframe prompts
+    (shared / all words) at or above `limit` is flagged. A text check before any picture is paid for; a picture check can follow later."""
+    out = []
+    ws = [_words(b.prompt) for b in beats]
+    for i in range(len(beats)):
+        for j in range(i + 1, len(beats)):
+            a, b = ws[i], ws[j]
+            if a and b and len(a & b) / len(a | b) >= limit:
+                out.append(f"Beats {i + 1} and {j + 1} describe nearly the same picture; give each a different subject, place or shot size")
+    return out
+
+
+_STATIC = ("same scene", "nothing moving", "nothing moves", "barely", "very slightly", "very calm", "almost still", "motionless",
+           "nothing happens", "still view", "still ground", "still shot")
+
+
+def static_wording_warnings(beats: list[ImportedBeat]) -> list[str]:
+    """The ant film's prompts asked for stillness in different words ("Same scene continuing: the dew beads tremble very slightly, the
+    grass barely moves"), so word overlap alone missed them. Video models already under-move; a prompt that asks for no change gets none."""
+    out = []
+    for i, b in enumerate(beats, 1):
+        hits = [p for p in _STATIC if p in b.prompt.lower()]
+        if hits:
+            out.append(f"Beat {i} asks for almost no change ({', '.join(repr(h) for h in hits[:3])}); write one clear thing that happens")
+    return out
+
+
+def event_gap_warnings(beats: list[ImportedBeat], max_gap: float = 7.0) -> list[str]:
+    """Viewers swipe away when nothing visibly happens: at most `max_gap` seconds between visible events (research report, 25 Nov 2026,
+    change 12), and the first one inside the opening 3 s (the hook)."""
+    out = []
+    times = [b.startSec for b in beats if b.visibleEvent is not None]
+    total = round(sum(b.durationSec for b in beats), 3) if beats else 0.0
+    if beats and (not times or times[0] > 3.0):
+        out.append("Nothing visibly happens in the first 3 s; open with an event (the hook)")
+    edges = ([0.0] if not times or times[0] > 0 else []) + times + [total]
+    for a, b in zip(edges, edges[1:], strict=False):
+        if b - a > max_gap:
+            out.append(f"No visible event for {b - a:g} s ({a:g}–{b:g} s); keep gaps under {max_gap:g} s")
+    return out
 
 
 def camera_warnings(doc: dict[str, Any]) -> list[str]:

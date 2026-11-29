@@ -1,0 +1,77 @@
+{
+  "plan_version": "2.0",
+  "title": "Earth rings - proof clip (shot 1)",
+  "video": {
+    "title": "Earth rings - proof clip (shot 1)",
+    "summary": "Proof of the hardest shot before the full Short: Blender ring geometry as the reference picture, Gemini paints the street, Wan animates.",
+    "format": "short",
+    "durationSec": 5,
+    "aspectRatio": "9:16",
+    "outputResolution": "1080p",
+    "stylePreset": "shorts_punchy",
+    "tone": "curious and cinematic",
+    "language": "en",
+    "needsResearch": false,
+    "narration": "none",
+    "voice": "calm documentary narrator",
+    "music": "none",
+    "soundDesign": false,
+    "visualTypes": [
+      "ai_video"
+    ],
+    "shortsCount": 0,
+    "mustInclude": [
+      "rings lie in one consistent plane",
+      "visible action in every shot",
+      "no on-screen text in generated images"
+    ],
+    "rationale": "A visual thought experiment grounded in a hypothetical ring system."
+  },
+  "generation": {
+    "width": 720,
+    "height": 1280
+  },
+  "scenes": [
+    {
+      "title": "City reveal",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic documentary photograph of an ordinary city street at blue hour, looking along the street toward the sky, a woman stands small in the foreground looking up. Keep the sky and the ring system exactly as in the reference picture: the same broad, pale, finely banded arch with the same dark gap, the same position, curvature and width, distant and astronomical, extending beyond both sides of the frame. Replace the plain dark hills with the street, buildings and the person; streetlights just switched on; realistic exposure, no text, no logos. No circular halo, glowing hoop, portal or ring-shaped object.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "Sunlight",
+            "action": "gradually reveals the ring band",
+            "startState": "the ring is faint against the blue-hour sky",
+            "endState": "the ring is clearly illuminated above the rooftops"
+          },
+          "assetPlan": {
+            "assets": [
+              {
+                "kind": "owner_asset",
+                "role": "reference",
+                "requirement": "Blender render of the ring geometry seen from 28 N at dusk (tools/blender/earth_rings/ring_sky.py): keep its ring shape and position",
+                "rightsCheck": "verify_owner_clearance"
+              },
+              {
+                "kind": "generated",
+                "role": "final",
+                "requirement": "photoreal keyframe of the street under the ring",
+                "rightsCheck": "record_provenance"
+              }
+            ],
+            "continuityAnchor": "ring arch geometry from the Blender reference"
+          }
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "text": "What if Earth had rings like Saturn?",
+      "spoken": false,
+      "beat": 1
+    }
+  ]
+}

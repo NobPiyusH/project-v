@@ -111,16 +111,22 @@ class ShotStage(StageSupport):
                     return "gemini_api" if policy == ImagePolicy.PREMIUM or (policy == ImagePolicy.AUTO and hero) else "modal_zimage"
             hero_provider = None if heroes == 0 else route(True, heroes)
             standard_provider = None if heroes == len(wanted) else route(False, len(wanted) - heroes)
-        return [{"shot": str(s["id"]), "provider": hero_provider if s["priority"] == "hero" else standard_provider,
-                 "model": "flux2-klein" if on_pod else None, "refs": [r["assetId"] for r in reference_inputs(self.db, s)]} for s in wanted]
+        out = []
+        for s in wanted:
+            refs = [r["assetId"] for r in reference_inputs(self.db, s)]
+            prov = hero_provider if s["priority"] == "hero" else standard_provider
+            if refs and prov == POD:  # same rule as _build_keyframe_request: a shot with a reference picture goes to Gemini
+                prov = "gemini_api"
+            out.append({"shot": str(s["id"]), "provider": prov, "model": "flux2-klein" if prov == POD else None, "refs": refs})
+        return out
 
     def redo_quote_inr(self, video_id: uuid.UUID, jobs: list[dict[str, Any]]) -> Decimal:
         """What those pictures cost, by the provider each one will really use."""
-        if any(j["provider"] == POD for j in jobs):
-            return self.video_gpu.inr(self.video_gpu.picture_seconds(video_id, len(jobs)))
+        pod = sum(1 for j in jobs if j["provider"] == POD)
         gemini = sum(1 for j in jobs if j["provider"] == "gemini_api")
-        others = len(jobs) - gemini
-        return self.d.pricing.image_inr("1K") * gemini + (self.d.pricing.zimage_inr(others) if others else Decimal(0))
+        others = len(jobs) - gemini - pod
+        return ((self.video_gpu.inr(self.video_gpu.picture_seconds(video_id, pod)) if pod else Decimal(0))
+                + self.d.pricing.image_inr("1K") * gemini + (self.d.pricing.zimage_inr(others) if others else Decimal(0)))
 
     # ---------------------------------------------------------------------------------------------- shot plan
 
@@ -303,10 +309,14 @@ class ShotStage(StageSupport):
             reference = "" if provider != "gemini_api" or p.get("referenceQuery") is None else str(p["referenceQuery"])
             from studio.production.source_assets import reference_inputs
             selected_refs = reference_inputs(self.db, shot)
+            if selected_refs and provider == POD:
+                # The pod's FLUX route cannot take a reference picture; a shot the owner gave one (a Blender geometry render, 29 Nov 2026)
+                # goes to Gemini on its own, every other shot stays on the pod. The worker runs both kinds in one batch.
+                provider = "gemini_api"
             if selected_refs and provider != "gemini_api":
                 raise RuntimeError("Selected image references require the Gemini image provider; this provider cannot use them")
             jobs.append(KeyframeJob(shot_id, attempt, provider, prompt, width, height, plan.aspectRatio, "1K", reference,
-                                    abs(string_hash(shot_id)) + attempt, "flux2-klein" if on_pod else None, selected_refs or None))
+                                    abs(string_hash(shot_id)) + attempt, "flux2-klein" if provider == POD else None, selected_refs or None))
         if not jobs:
             raise RuntimeError("No shots to render; run the shot plan first" if only is None else "None of those shots belong to this video")
         d = self.d
@@ -315,11 +325,12 @@ class ShotStage(StageSupport):
             jobs, reused = self._reuse_cached_keyframes(video_id, jobs)
         if not jobs:  # every picture came from the cache: nothing to rent or generate
             return KeyframeRequest(str(video_id), d.image_model, d.modal_app, d.modal_class, [], reused=reused)
-        if on_pod:  # FLUX.2 klein pictures on the rented pod (same broker session as Dream, same daily cap)
-            sec = self.video_gpu.picture_seconds(video_id, len(jobs))
+        pod_jobs = sum(1 for j in jobs if j.provider == POD)
+        if on_pod and pod_jobs:  # FLUX.2 klein pictures on the rented pod (same broker session as Dream, same daily cap)
+            sec = self.video_gpu.picture_seconds(video_id, pod_jobs)
             if self.router is not None:
                 self.router.choose(video_id, "KEYFRAMES", "image.dream", [Candidate(POD, self.video_gpu.inr(sec))], POD, True)
-            span = self.video_gpu.span_seconds(video_id, len(jobs), len(jobs)) if one_pod and self.video_gpu.one_pod_ready() else None
+            span = self.video_gpu.span_seconds(video_id, pod_jobs, pod_jobs) if one_pod and self.video_gpu.one_pod_ready() else None
             session = self.video_gpu.session(video_id, sec, span)
             return KeyframeRequest(str(video_id), d.image_model, d.modal_app, d.modal_class, jobs, session.url, session.ready_timeout_seconds,
                                    reused)
