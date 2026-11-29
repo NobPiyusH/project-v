@@ -39,6 +39,7 @@ class ImportedBeat(BaseModel):
     intent: ShotIntent | None = None
     assetPlan: AssetPlan | None = None  # noqa: N815
     soundMoment: bool = False  # noqa: N815
+    motion: dict | None = None  # staged-sampler settings (workers/pod/server.py MOTION_LIMITS) for this beat's clip
     motionPrompt: str | None = None  # noqa: N815  what moves in the clip, in video-model words; None = built from the visible event + picture prompt
     startSec: float = 0.0  # noqa: N815  absolute, from the start of the video
     durationSec: float = 5.0  # noqa: N815
@@ -101,7 +102,8 @@ class ImportedPlan(BaseModel):
                              keyframePrompt=b.prompt, visibleEvent=b.visibleEvent, intent=b.intent, assetPlan=b.assetPlan,
                              motionPrompt=b.motionPrompt or (b.visibleEvent.motion_prompt(b.prompt) if b.visibleEvent else b.prompt),
                              priority="hero" if i == 0 else "standard",
-                             characterIds=b.characterIds, locationIds=b.locationIds, continuity=b.continuity, claims=b.claims)
+                             characterIds=b.characterIds, locationIds=b.locationIds, continuity=b.continuity, claims=b.claims,
+                             motion=b.motion)
                  for i, b in enumerate(self.beats)]
         return ShotPlan(shots=shots, bank=self.bank)
 
@@ -137,6 +139,8 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
                 problems.append(f"Beat {len(beats) + 1} {asset_problem}")
             if intent is not None and intent.purpose == "action" and event is None:
                 problems.append(f"Beat {len(beats) + 1} needs a visible event for its action")
+            from workers.pod.server import motion_errors
+            problems += [f"Beat {len(beats) + 1} {e}" for e in motion_errors(source_beat.get("motion"))]
             if event is not None and (problem := event.problem()):
                 problems.append(f"Beat {len(beats) + 1} {problem}")
             beats.append(ImportedBeat(prompt=b.prompt or "", startSec=round(offset + (b.startSec or 0.0), 3),
@@ -144,7 +148,8 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
                                       locationIds=b.locationIds, continuity=b.continuity, claims=b.claims, sceneTitle=title,
                                       visibleEvent=event, intent=intent, assetPlan=asset_plan,
                                       soundMoment=source_beat.get("soundMoment", False),
-                                      motionPrompt=(source_beat.get("motionPrompt") or "").strip() or None))
+                                      motionPrompt=(source_beat.get("motionPrompt") or "").strip() or None,
+                                      motion=source_beat.get("motion")))
         offset += sc.lengthSec if sc.lengthSec is not None else sum((b.durationSec or 5.0) for b in scene_beats)
     if not beats:
         problems.append("plan has no beats")

@@ -335,7 +335,7 @@ class VideoStage(StageSupport):
             if sid in cams:  # Fun Camera: the tested size, 81 frames at 16 fps whatever the shot's length (the edit trims it)
                 for take in range(first, first + takes):
                     jobs.append(ClipJob(sid, int(s["ord"]) + 1, take, kind, "camera", s["keyframe_uri"], prompt, camera.WIDTH, camera.HEIGHT,
-                                        camera.FRAMES, abs(string_hash(sid)) + take, camera=cams[sid]))
+                                        camera.FRAMES, abs(string_hash(sid)) + take, camera=cams[sid], motion=p.get("motion") or None))
                 continue
             for take in range(first, first + takes):
                 jobs.append(ClipJob(sid, int(s["ord"]) + 1, take, kind, "omni" if use_omni else "fast" if draft else "hybrid", s["keyframe_uri"], prompt,
@@ -346,7 +346,7 @@ class VideoStage(StageSupport):
 
     def gpu_seconds(self, jobs: list[ClipJob], kind: str) -> float:
         per81 = self.d.pricing.wan_seconds_per_81_frames(kind)
-        render = sum(per81 * j.num_frames / MAX_FRAMES for j in jobs)
+        render = sum(per81 * j.num_frames / MAX_FRAMES * motion_factor(j.motion) for j in jobs)
         return render + containers(kind, len(jobs)) * self.d.pricing.gpu_container_start_seconds()
 
     # ------------------------------------------------------------------------------------------- save results
@@ -467,3 +467,11 @@ class VideoStage(StageSupport):
             FROM shot s JOIN scene sc ON sc.id = s.scene_id LEFT JOIN asset a ON a.id = s.keyframe_asset_id
             WHERE sc.video_id = %(v)s ORDER BY s.ord
             """, {"v": video_id})
+
+
+def motion_factor(m: dict | None) -> float:
+    """GPU time of a staged-sampler clip relative to the default 4-step graph: a guided high-noise step (CFG > 1) runs the model twice."""
+    if not m:
+        return 1.0
+    hi, lo = int(m.get("highSteps", 2)), int(m.get("lowSteps", 2))
+    return (hi * (2 if float(m.get("highCfg", 1.0)) > 1 else 1) + lo) / 4

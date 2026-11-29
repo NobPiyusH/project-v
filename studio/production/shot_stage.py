@@ -230,6 +230,8 @@ class ShotStage(StageSupport):
                     prompt["claims"] = claims  # for a later verifier; nothing reads them yet
                 if not _blank(s.sfxQuery):
                     prompt["sfxQuery"] = s.sfxQuery.strip()
+                if s.motion:
+                    prompt["motion"] = s.motion
                 if not _blank(s.referenceQuery):
                     prompt["referenceQuery"] = s.referenceQuery.strip()
                 if not _blank(s.footageQuery):

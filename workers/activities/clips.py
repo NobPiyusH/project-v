@@ -386,6 +386,8 @@ def _pod(req: dict, base: str, video_id: str) -> tuple[list[dict], bool]:
                    "width": int(j["width"]), "height": int(j["height"])}
         if j.get("camera"):  # Fun Camera preset: the pod runs the Wan 2.2 Fun Camera graph (a real camera move)
             payload["camera"] = j["camera"]
+            if j.get("motion"):
+                payload["motion"] = j["motion"]  # staged-sampler settings (29 Nov 2026 motion A/B)
             payload["allowUntested"] = True  # the control plane already refused untested presets (VIDEO_CAMERA_ALLOW_UNTESTED decides there)
         if j.get("endImageUri"):  # first-last frame chaining: land on the next shot's picture
             try:

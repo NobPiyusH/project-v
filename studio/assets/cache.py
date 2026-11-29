@@ -149,7 +149,7 @@ def clip_key(job: Any, provider: str, model: str | None, fps: float | None) -> s
     return content_key(kind="video", provider=provider, model=model, prompt=job.prompt, negative=job.negative, seed=job.seed, width=job.width,
                        height=job.height, frames=job.num_frames, fps=fps, camera=job.camera,
                        inputs=[input_hash(u) for u in (job.image_uri, job.chain_from_uri, job.end_image_uri) if u],
-                       extra={"mode": job.mode, "kind": job.kind})
+                       extra={"mode": job.mode, "kind": job.kind, **({"motion": job.motion} if getattr(job, "motion", None) else {})})
 
 
 def narration_key(model: str, voice: str | None, style: str, language: str | None, text: str, delivery: str | None) -> str:

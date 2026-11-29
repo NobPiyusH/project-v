@@ -110,6 +110,7 @@ class PlannedShot(BaseModel):
     footageQuery: str | None = None  # noqa: N815
     referenceQuery: str | None = None  # noqa: N815
     sfxQuery: str | None = None  # noqa: N815
+    motion: dict | None = None  # staged-sampler settings for this shot's clip (an imported plan's beat "motion"); None = default
     lane: str | None = None
     # Bank (studio/planner/bank.py), all optional: bank ids this shot uses, what must stay as in the previous shot, and the factual
     # claims its line makes (kept for a later verifier).

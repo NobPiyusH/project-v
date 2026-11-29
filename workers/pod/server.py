@@ -234,7 +234,36 @@ def validate_clip(c: dict) -> list[str]:
             errors.append(f"camera preset {cam} is not tested (tested: {', '.join(sorted(CAMERA_TESTED))}); send allowUntested to use it")
         if c.get("endImage"):
             errors.append("camera clips take no endImage")
+    errors += motion_errors(c.get("motion"))
     return errors
+
+
+# Staged sampler (29 Nov 2026, motion A/B): the high-noise expert makes nearly all subject motion. Default = the proven fast graph (2+2
+# steps, CFG 1, LightX2V at 1.0 on both experts, shift 3), where Wan tends to slide the camera over a frozen subject. A clip may send
+# motion = {highSteps, lowSteps, highCfg, highLora, shift}: more high-noise steps with real guidance and a weaker (or no) speed LoRA.
+MOTION_LIMITS = {"highSteps": (1, 12), "lowSteps": (1, 8), "highCfg": (1.0, 6.0), "highLora": (0.0, 1.0), "shift": (1.0, 12.0)}
+
+
+def motion_errors(m: object) -> list[str]:
+    if m is None:
+        return []
+    if not isinstance(m, dict) or set(m) - set(MOTION_LIMITS):
+        return [f"motion must be an object with only {', '.join(MOTION_LIMITS)}"]
+    out = []
+    for k, (lo, hi) in MOTION_LIMITS.items():
+        v = m.get(k)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi
+                              or (k.endswith("Steps") and not isinstance(v, int))):
+            out.append(f"motion.{k} must be {'an integer' if k.endswith('Steps') else 'a number'} from {lo} to {hi}")
+    return out
+
+
+def motion_settings(m: dict | None) -> tuple[int, int, float, float, float]:
+    """(high steps, low steps, high CFG, high LoRA strength, shift); None = the default fast graph."""
+    split = expert_split(STEPS)
+    m = m or {}
+    return (int(m.get("highSteps", split)), int(m.get("lowSteps", STEPS - split)), float(m.get("highCfg", 1.0)),
+            float(m.get("highLora", 1.0)), float(m.get("shift", SHIFT)))
 
 
 def validate_picture(p: dict) -> list[str]:
@@ -319,16 +348,17 @@ def camera_graph(c: dict, image_name: str, prefix: str, info: dict) -> dict:
     fun_camera_graph), with the frames saved as images (node 16) so the existing encoder makes the MP4. 4 steps, CFG 1, 2+2 expert split."""
     pose, speed = CAMERA_PRESETS[c["camera"]]
     w, h, frames = c["width"], c["height"], c.get("frames", 81)
-    split = expert_split(STEPS)
+    hi_steps, lo_steps, hi_cfg, hi_lora, shift = motion_settings(c.get("motion"))
+    split, total = hi_steps, hi_steps + lo_steps
     seed = int(c["seed"]) & 0xFFFFFFFFFFFFFFFF
     neg = CAMERA_NEGATIVE + (", " + c["negative"] if c.get("negative") else "")
     g = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": CAMERA_UNETS[0], "weight_dtype": "default"}},
         "2": {"class_type": "UNETLoader", "inputs": {"unet_name": CAMERA_UNETS[1], "weight_dtype": "default"}},
-        "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": CAMERA_LORAS[0], "strength_model": 1.0}},
+        "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": CAMERA_LORAS[0], "strength_model": hi_lora}},
         "4": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["2", 0], "lora_name": CAMERA_LORAS[1], "strength_model": 1.0}},
-        "5": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["3", 0], "shift": SHIFT}},
-        "6": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": SHIFT}},
+        "5": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["3", 0] if hi_lora > 0 else ["1", 0], "shift": shift}},
+        "6": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": shift}},
         "7": {"class_type": "CLIPLoader", "inputs": {"clip_name": CAMERA_TEXT, "type": "wan", "device": "default"}},
         "8": {"class_type": "CLIPTextEncode", "inputs": {"text": c["prompt"], "clip": ["7", 0]}},
         "9": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["7", 0]}},
@@ -336,11 +366,14 @@ def camera_graph(c: dict, image_name: str, prefix: str, info: dict) -> dict:
         "11": {"class_type": "LoadImage", "inputs": {"image": image_name}},
         "20": camera_node("WanCameraEmbedding", info, camera_pose=pose, width=w, height=h, length=frames, speed=speed),
     }
+    if hi_lora <= 0:
+        del g["3"]  # no speed LoRA on the high-noise expert
     g["12"] = camera_node("WanCameraImageToVideo", info, positive=["8", 0], negative=["9", 0], vae=["10", 0], width=w, height=h,
                           length=frames, batch_size=1, start_image=["11", 0], camera_conditions=["20", 0])
-    common = {"noise_seed": seed, "steps": STEPS, "cfg": 1.0, "sampler_name": SAMPLER, "scheduler": "simple",
+    common = {"noise_seed": seed, "steps": total, "cfg": 1.0, "sampler_name": SAMPLER, "scheduler": "simple",
               "positive": ["12", 0], "negative": ["12", 1]}
-    g["13"] = {"class_type": "KSamplerAdvanced", "inputs": {**common, "model": ["5", 0], "add_noise": "enable", "latent_image": ["12", 2],
+    g["13"] = {"class_type": "KSamplerAdvanced", "inputs": {**common, "cfg": hi_cfg, "model": ["5", 0], "add_noise": "enable",
+                                                           "latent_image": ["12", 2],
                                                            "start_at_step": 0, "end_at_step": split, "return_with_leftover_noise": "enable"}}
     g["14"] = {"class_type": "KSamplerAdvanced", "inputs": {**common, "model": ["6", 0], "add_noise": "disable", "latent_image": ["13", 0],
                                                            "start_at_step": split, "end_at_step": 10000, "return_with_leftover_noise": "disable"}}

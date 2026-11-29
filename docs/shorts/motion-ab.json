@@ -1,0 +1,209 @@
+{
+  "plan_version": "2.0",
+  "title": "Motion A/B (sampler settings)",
+  "video": {
+    "title": "Motion A/B (sampler settings)",
+    "summary": "Bench test of Wan sampler settings, not for publishing.",
+    "format": "short",
+    "durationSec": 35,
+    "aspectRatio": "9:16",
+    "outputResolution": "1080p",
+    "stylePreset": "shorts_punchy",
+    "tone": "neutral",
+    "language": "en",
+    "needsResearch": false,
+    "narration": "none",
+    "voice": "none",
+    "music": "none",
+    "soundDesign": false,
+    "visualTypes": [
+      "ai_video"
+    ],
+    "shortsCount": 0,
+    "mustInclude": [],
+    "rationale": "Motion A/B, 29 Nov 2026."
+  },
+  "generation": {
+    "width": 720,
+    "height": 1280,
+    "cameraPresets": [
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push"
+    ]
+  },
+  "scenes": [
+    {
+      "title": "woman V1",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic documentary photograph of an ordinary city street at blue hour, a woman stands small in the foreground with her back to the camera, parked cars, streetlights just on, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The woman",
+            "action": "stops walking and slowly tilts her head up toward the sky",
+            "startState": "walking slowly along the street",
+            "endState": "standing still, looking up"
+          },
+          "motionPrompt": "The woman in the foreground slows, stops walking and slowly tilts her head up to look at the sky. Gentle slow push-in. Parked cars and buildings stay still. Realistic natural motion.",
+          "motion": {
+            "highSteps": 4,
+            "lowSteps": 2,
+            "highCfg": 3.5,
+            "highLora": 0.6,
+            "shift": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "title": "woman V2",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic documentary photograph of an ordinary city street at blue hour, a woman stands small in the foreground with her back to the camera, parked cars, streetlights just on, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The woman",
+            "action": "stops walking and slowly tilts her head up toward the sky",
+            "startState": "walking slowly along the street",
+            "endState": "standing still, looking up"
+          },
+          "motionPrompt": "The woman in the foreground slows, stops walking and slowly tilts her head up to look at the sky. Gentle slow push-in. Parked cars and buildings stay still. Realistic natural motion.",
+          "motion": {
+            "highSteps": 6,
+            "lowSteps": 2,
+            "highCfg": 3.0,
+            "highLora": 0.0,
+            "shift": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "title": "dog V0",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of a rain-wet city street at dusk, a golden retriever at the left edge of the frame mid-stride, puddles reflecting streetlights, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A golden retriever",
+            "action": "sprints across the street through a puddle",
+            "startState": "at the left edge of the street",
+            "endState": "on the right side, water splashing behind it"
+          },
+          "motionPrompt": "A golden retriever sprints from left to right across the wet street, its legs galloping, splashing through a puddle that throws up water. Gentle slow push-in. Parked cars stay still. Realistic natural motion."
+        }
+      ]
+    },
+    {
+      "title": "dog V1",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of a rain-wet city street at dusk, a golden retriever at the left edge of the frame mid-stride, puddles reflecting streetlights, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A golden retriever",
+            "action": "sprints across the street through a puddle",
+            "startState": "at the left edge of the street",
+            "endState": "on the right side, water splashing behind it"
+          },
+          "motionPrompt": "A golden retriever sprints from left to right across the wet street, its legs galloping, splashing through a puddle that throws up water. Gentle slow push-in. Parked cars stay still. Realistic natural motion.",
+          "motion": {
+            "highSteps": 4,
+            "lowSteps": 2,
+            "highCfg": 3.5,
+            "highLora": 0.6,
+            "shift": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "title": "dog V2",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of a rain-wet city street at dusk, a golden retriever at the left edge of the frame mid-stride, puddles reflecting streetlights, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "A golden retriever",
+            "action": "sprints across the street through a puddle",
+            "startState": "at the left edge of the street",
+            "endState": "on the right side, water splashing behind it"
+          },
+          "motionPrompt": "A golden retriever sprints from left to right across the wet street, its legs galloping, splashing through a puddle that throws up water. Gentle slow push-in. Parked cars stay still. Realistic natural motion.",
+          "motion": {
+            "highSteps": 6,
+            "lowSteps": 2,
+            "highCfg": 3.0,
+            "highLora": 0.0,
+            "shift": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "title": "man V0",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of an old man sitting on a park bench in late afternoon light, trees behind him, facing the camera, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The old man",
+            "action": "stands up from the bench and walks toward the camera",
+            "startState": "sitting on the bench",
+            "endState": "standing and walking two steps toward the camera"
+          },
+          "motionPrompt": "The old man pushes himself up from the bench with his hands, stands up and walks two steps toward the camera. Gentle slow push-in. Leaves move slightly in the breeze. Realistic natural motion."
+        }
+      ]
+    },
+    {
+      "title": "man V1",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of an old man sitting on a park bench in late afternoon light, trees behind him, facing the camera, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The old man",
+            "action": "stands up from the bench and walks toward the camera",
+            "startState": "sitting on the bench",
+            "endState": "standing and walking two steps toward the camera"
+          },
+          "motionPrompt": "The old man pushes himself up from the bench with his hands, stands up and walks two steps toward the camera. Gentle slow push-in. Leaves move slightly in the breeze. Realistic natural motion.",
+          "motion": {
+            "highSteps": 4,
+            "lowSteps": 2,
+            "highCfg": 3.5,
+            "highLora": 0.6,
+            "shift": 5.0
+          }
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "text": "Motion test.",
+      "spoken": false,
+      "beat": 1
+    }
+  ]
+}
