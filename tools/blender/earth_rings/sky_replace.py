@@ -10,6 +10,8 @@ How:
 4. Each frame: the plate and the mask are moved by that transform; the plate replaces the sky with a soft 2 px edge, plus film grain.
 
 Run: uv run --group studio python tools/blender/earth_rings/sky_replace.py <clip.mp4> <plate.png> <out.mp4>
+The studio's SKY_LAYER step (studio/production/sky_stage.py, media worker workers/activities/sky_layer.py) calls main() for each shot whose
+plan beat names a `skyPlate`.
 """
 from __future__ import annotations
 
@@ -81,11 +83,12 @@ def sky_mask(frame0: np.ndarray, plate0: np.ndarray) -> np.ndarray:
     return (col & (diff < 70)) * fade.astype(np.float32)
 
 
-def main(clip: str, plate_path: str, out: str) -> None:
+def main(clip: str, plate_path: str, out: str, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", heartbeat=None) -> None:
+    """heartbeat: called once per frame (the media worker's activity heartbeat); None from the command line."""
     tmp = Path(tempfile.mkdtemp(prefix="skyrep_"))
     try:
-        subprocess.run(["ffmpeg", "-v", "error", "-i", clip, str(tmp / "f%04d.png")], check=True)
-        fps = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", clip],
+        subprocess.run([ffmpeg, "-v", "error", "-i", clip, str(tmp / "f%04d.png")], check=True)
+        fps = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", clip],
                              capture_output=True, text=True, check=True).stdout.strip()
         frames = sorted(tmp.glob("f*.png"))
         f0 = Image.open(frames[0]).convert("RGB")
@@ -117,6 +120,8 @@ def main(clip: str, plate_path: str, out: str) -> None:
         params = (1.0, 0.0, 0.0)
         rng = np.random.default_rng(7)
         for i, fp in enumerate(frames):
+            if heartbeat is not None:
+                heartbeat(i)
             fr = Image.open(fp).convert("RGB")
             if i > 0:
                 params = search(f0_small, gray(fr.resize(small, Image.BILINEAR)), t_small, start=params,
@@ -130,7 +135,7 @@ def main(clip: str, plate_path: str, out: str) -> None:
             Image.fromarray(np.clip(o, 0, 255).astype(np.uint8)).save(outdir / fp.name)
             if i % 10 == 0:
                 print(f"frame {i}: scale {s:.3f}, shift {tx * Q:.1f}, {ty * Q:.1f}", flush=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", fps, "-i", str(outdir / "f%04d.png"), "-c:v", "libx264", "-pix_fmt",
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-framerate", fps, "-i", str(outdir / "f%04d.png"), "-c:v", "libx264", "-pix_fmt",
                         "yuv420p", "-crf", "16", out], check=True)
         print("DONE", out, flush=True)
     finally:

@@ -232,6 +232,8 @@ class ShotStage(StageSupport):
                     prompt["sfxQuery"] = s.sfxQuery.strip()
                 if s.motion is not None:  # {} = the plan chose the fast default on purpose
                     prompt["motion"] = s.motion
+                if not _blank(s.skyPlate):
+                    prompt["skyPlate"] = s.skyPlate.strip()
                 if not _blank(s.referenceQuery):
                     prompt["referenceQuery"] = s.referenceQuery.strip()
                 if not _blank(s.footageQuery):

@@ -25,6 +25,7 @@ from workers.activities.music import generate_music
 from workers.activities.producer import producer_review
 from workers.activities.research import research_topic
 from workers.activities.review import review_images
+from workers.activities.sky_layer import sky_layer_composite
 from workers.activities.sources import check_sources
 from workers.activities.stock import stock_fetch
 from workers.activities.voice import synthesize_narration
@@ -65,7 +66,7 @@ async def main() -> None:
                         generate_keyframes, render_animatic, inspect_media, review_images,
                         generate_clips, search_footage, fetch_footage, stock_fetch, assemble_video, quality_gate_check,
                         smooth_clips, upscale_clips, check_sources, producer_review, dream_finish, dream_music_bed, dream_scout,
-                        youtube_upload, dream_check, moon_layer_composite, interpolate_master],
+                        youtube_upload, dream_check, moon_layer_composite, sky_layer_composite, interpolate_master],
             activity_executor=pool,
             max_concurrent_activities=8,
         )
