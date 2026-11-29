@@ -29,7 +29,15 @@
   },
   "generation": {
     "width": 720,
-    "height": 1280
+    "height": 1280,
+    "cameraPresets": [
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push",
+      "slow_push"
+    ]
   },
   "scenes": [
     {
@@ -41,10 +49,10 @@
           "startSec": 0,
           "durationSec": 5,
           "visibleEvent": {
-            "subject": "Sunlight",
-            "action": "gradually reveals the ring band",
-            "startState": "the ring is faint against the blue-hour sky",
-            "endState": "the ring is clearly illuminated above the rooftops"
+            "subject": "The woman",
+            "action": "stops walking and slowly tilts her head up toward the rings",
+            "startState": "walking slowly along the street",
+            "endState": "standing still, looking up at the rings"
           },
           "assetPlan": {
             "assets": [
@@ -62,7 +70,8 @@
               }
             ],
             "continuityAnchor": "ring arch geometry from the Blender reference"
-          }
+          },
+          "motionPrompt": "The woman in the foreground slows, stops walking and slowly tilts her head up to look at the vast rings in the sky. Gentle slow push-in. The buildings, street and the rings stay fixed and steady; the rings do not move, rotate or change shape. Realistic natural motion, 16 fps documentary."
         }
       ]
     },

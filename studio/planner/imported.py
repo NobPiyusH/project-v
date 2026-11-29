@@ -39,6 +39,7 @@ class ImportedBeat(BaseModel):
     intent: ShotIntent | None = None
     assetPlan: AssetPlan | None = None  # noqa: N815
     soundMoment: bool = False  # noqa: N815
+    motionPrompt: str | None = None  # noqa: N815  what moves in the clip, in video-model words; None = built from the visible event + picture prompt
     startSec: float = 0.0  # noqa: N815  absolute, from the start of the video
     durationSec: float = 5.0  # noqa: N815
     characterIds: list[str] | None = None  # noqa: N815
@@ -98,7 +99,7 @@ class ImportedPlan(BaseModel):
         shots = [PlannedShot(sceneTitle=b.sceneTitle or self.video.title or "Scene", lineIndex=by_beat.get(i + 1), durationSec=b.durationSec, shotType="wide",
                              cameraMove=b.camera, description=f"Beat {i + 1}: " + b.prompt.split(".")[0][:140],
                              keyframePrompt=b.prompt, visibleEvent=b.visibleEvent, intent=b.intent, assetPlan=b.assetPlan,
-                             motionPrompt=b.visibleEvent.motion_prompt(b.prompt) if b.visibleEvent else b.prompt,
+                             motionPrompt=b.motionPrompt or (b.visibleEvent.motion_prompt(b.prompt) if b.visibleEvent else b.prompt),
                              priority="hero" if i == 0 else "standard",
                              characterIds=b.characterIds, locationIds=b.locationIds, continuity=b.continuity, claims=b.claims)
                  for i, b in enumerate(self.beats)]
@@ -142,7 +143,8 @@ def parse(doc: dict[str, Any]) -> ImportedPlan:
                                       durationSec=5.0 if b.durationSec is None else b.durationSec, characterIds=b.characterIds,
                                       locationIds=b.locationIds, continuity=b.continuity, claims=b.claims, sceneTitle=title,
                                       visibleEvent=event, intent=intent, assetPlan=asset_plan,
-                                      soundMoment=source_beat.get("soundMoment", False)))
+                                      soundMoment=source_beat.get("soundMoment", False),
+                                      motionPrompt=(source_beat.get("motionPrompt") or "").strip() or None))
         offset += sc.lengthSec if sc.lengthSec is not None else sum((b.durationSec or 5.0) for b in scene_beats)
     if not beats:
         problems.append("plan has no beats")
