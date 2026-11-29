@@ -265,7 +265,7 @@ def test_a_plan_video_is_timed_from_its_five_second_beats_not_from_the_narration
 def test_the_studio_daily_gpu_cap_is_three_fifty():
     cfg = BrokerConfig.load(ROOT / "config")
     assert cfg.daily_cap_usd == 3.50
-    assert cfg.total_cap_usd == 20 and cfg.cap_usd("runpod") == 12, "monthly caps unchanged"
+    assert cfg.total_cap_usd == 20 and cfg.cap_usd("runpod") == 15, "monthly caps unchanged (runpod 15: owner, 29 Nov 2026)"
 
 
 def test_the_creative_directors_shot_plan_review_is_skipped_for_a_plan_video(scratch_db):

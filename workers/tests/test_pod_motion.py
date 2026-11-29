@@ -39,3 +39,12 @@ def test_gpu_time_estimate_grows_with_guided_steps():
     assert motion_factor({"highSteps": 4, "lowSteps": 2, "highCfg": 3.5}) == 2.5
     job = ClipJob("s", 1, 1, "draft", "camera", "s3://x", "p", 720, 1280, 81, 1, camera="slow_push", motion={"highSteps": 4})
     assert job.motion == {"highSteps": 4}
+
+
+def test_action_shots_get_v1_by_default_and_calm_shots_stay_fast():
+    from studio.production.video_gpu import ACTION_MOTION, shot_motion
+    event = {"subject": "a dog", "action": "runs", "startState": "left", "endState": "right"}
+    assert shot_motion({"visibleEvent": event}) == ACTION_MOTION
+    assert shot_motion({}) is None  # calm shot: the fast default
+    assert shot_motion({"visibleEvent": event, "motion": {}}) is None  # the plan chose fast on purpose
+    assert shot_motion({"motion": {"highSteps": 6}}) == {"highSteps": 6}  # the plan's own settings win

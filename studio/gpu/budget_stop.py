@@ -36,7 +36,7 @@ def watchdog_must_stop(db: Any, budget: Any, fx: float, video_id: uuid.UUID, hou
 
 def next_clip_seconds(db: Any, shot_id: uuid.UUID | None) -> float:
     """Pod seconds of the next clip: the measured camera-clip time times the shot's staged-sampler factor."""
-    from studio.production.video_gpu import CAMERA_SECONDS_PER_81, motion_factor
+    from studio.production.video_gpu import CAMERA_SECONDS_PER_81, motion_factor, shot_motion
 
     if shot_id is None:
         return CAMERA_SECONDS_PER_81
@@ -45,7 +45,7 @@ def next_clip_seconds(db: Any, shot_id: uuid.UUID | None) -> float:
         return CAMERA_SECONDS_PER_81
     p = rows[0]["prompt_json"]
     p = p if isinstance(p, dict) else json.loads(p or "{}")
-    return CAMERA_SECONDS_PER_81 * motion_factor(p.get("motion"))
+    return CAMERA_SECONDS_PER_81 * motion_factor(shot_motion(p))
 
 
 def next_clip_fits(db: Any, budget: Any, fx: float, video_id: uuid.UUID, next_shot: uuid.UUID | None,

@@ -30,7 +30,7 @@ from studio.media.wire import to_json
 from studio.planner.imported import load as load_imported
 from studio.production import camera
 from studio.production.support import ProductionDeps, StageSupport, diagram_shot
-from studio.production.video_gpu import DRAFT, FINAL, POD, VideoGpu, motion_factor
+from studio.production.video_gpu import DRAFT, FINAL, POD, VideoGpu, motion_factor, shot_motion
 from studio.routing.router import Candidate
 from studio.workflow.types import StageResult
 
@@ -335,7 +335,7 @@ class VideoStage(StageSupport):
             if sid in cams:  # Fun Camera: the tested size, 81 frames at 16 fps whatever the shot's length (the edit trims it)
                 for take in range(first, first + takes):
                     jobs.append(ClipJob(sid, int(s["ord"]) + 1, take, kind, "camera", s["keyframe_uri"], prompt, camera.WIDTH, camera.HEIGHT,
-                                        camera.FRAMES, abs(string_hash(sid)) + take, camera=cams[sid], motion=p.get("motion") or None))
+                                        camera.FRAMES, abs(string_hash(sid)) + take, camera=cams[sid], motion=shot_motion(p)))
                 continue
             for take in range(first, first + takes):
                 jobs.append(ClipJob(sid, int(s["ord"]) + 1, take, kind, "omni" if use_omni else "fast" if draft else "hybrid", s["keyframe_uri"], prompt,

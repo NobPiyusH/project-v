@@ -35,6 +35,19 @@ DRAFT = "draft"
 FINAL = "final"
 REFERENCE_PIXELS = 480.0 * 832.0  # the size the pod's seconds-per-81-frames figure was measured at (Dream Shorts); scaling is an estimate
 CAMERA_SECONDS_PER_81 = 340.0  # Fun Camera 720x1280, 81 frames, default fast graph: measured 5.6 min on an A6000 (29 Nov 2026; a 4090 was ~3.5 min)
+# Staged-sampler settings every action shot gets unless its plan says otherwise (owner: "Yes, make V1 default", 29 Nov 2026). Tested
+# that day: the dog splashed, the tea poured and filled the glass; the default fast graph slid the camera over frozen subjects.
+ACTION_MOTION = {"highSteps": 4, "lowSteps": 2, "highCfg": 3.5, "highLora": 0.6, "shift": 5.0}
+
+
+def shot_motion(prompt: dict) -> dict | None:
+    """A shot's sampler settings: its own `motion` when the plan set one ({} = the fast default), else V1 when it has a visible event
+    (an action), else None (calm shot: the fast default, about 2.3x cheaper)."""
+    if "motion" in prompt:
+        return prompt["motion"] or None
+    return dict(ACTION_MOTION) if prompt.get("visibleEvent") else None
+
+
 CAMERA_SETUP_SECONDS = 360.0  # the camera job fetches the Fun Camera experts, LoRAs and text encoder (about 38 GB) before its first beat
 PIXEL_EXPONENT = 1.75  # Modal H100 measured 30 s (480p) vs 133 s (720p) per 81 frames: 2.3x the pixels took 4.4x the time. Not measured on a pod.
 
