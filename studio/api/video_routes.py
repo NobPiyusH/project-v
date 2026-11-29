@@ -18,9 +18,14 @@ from fastapi.responses import RedirectResponse, Response
 
 from studio.api import plan_preview
 from studio.api.video_wiring import VideoContext
+from studio.ledger import quote
 from studio.ledger.cost_view import CostView
 from studio.media.wire import to_json
 from studio.planner.imported import read_plan_file, title_of
+from studio.production.records import ImagePolicy
+from studio.video import revision as revisions
+from studio.video.attempts import Attempts
+from studio.video.revision import RevisionConflictError
 from studio.video.service import REDO_WITH, CreateVideo
 from studio.workflow.stage import Stage, StageMode
 
@@ -38,6 +43,8 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
     def guarded(fn):
         """ApiController's @ExceptionHandlers: refusal -> 409, missing row -> 404, both with {"error": message}."""
         def refusal(e: BaseException) -> Response:
+            if isinstance(e, RevisionConflictError):  # stale edit or redo: the current text comes back so the page can rebuild the request
+                return JavaJson(e.payload(), status_code=409)
             return JavaJson({"error": str(e)}, status_code=409 if isinstance(e, RuntimeError) else 404)
 
         if inspect.iscoroutinefunction(fn):
@@ -73,6 +80,30 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
 
     def ids(xs: list[str] | None) -> list[uuid.UUID] | None:
         return None if xs is None else [uuid.UUID(x) for x in xs]
+
+    # ---- edit and redo safety: what the owner sees when the revision moved on
+
+    def line_snapshot(vid: uuid.UUID, indexes: list[int] | None = None) -> dict[str, Any]:
+        script = v.voice.latest_script(vid)
+        lines = [] if script is None else [ln for ln in script.lines if indexes is None or ln.index in indexes]
+        return {"lines": [{"index": ln.index, "text": ln.text, "spoken": ln.spoken} for ln in lines]}
+
+    def shot_snapshot(vid: uuid.UUID, shot_ids: list[uuid.UUID] | None) -> dict[str, Any]:
+        wanted = None if shot_ids is None else {str(s) for s in shot_ids}
+        out = []
+        for s in v.shots.shots(vid):
+            if wanted is None or str(s["id"]) in wanted:
+                p = json.loads(s["prompt_json"] or "{}")
+                out.append({"id": str(s["id"]), "number": int(s["ord"]) + 1, "keyframePrompt": p.get("keyframePrompt"),
+                            "motionPrompt": p.get("motionPrompt"), "sources": p.get("assetBindings")})
+        return {"shots": out}
+
+    def with_snapshot(e: RevisionConflictError, snap) -> RevisionConflictError:
+        try:
+            e.snapshot = snap()
+        except Exception:  # noqa: BLE001 - the 409 itself matters more than the extra text
+            e.snapshot = None
+        return e
 
     # ---- videos
 
@@ -228,25 +259,35 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
         if policy not in ("AUTO", "PREMIUM", "FREE"):
             raise HTTPException(status_code=400, detail="Invalid image policy")
         n = len(selected)
+        # The quote is built from the same revision, providers, model and references the redo will run (studio/ledger/quote.py).
+        rev = revisions.current(v.db, vid)
+        jobs = v.shots.redo_quote_jobs(vid, selected, ImagePolicy[policy])
+        fields = quote.keyframe_fields(rev, jobs)
         gpu = v.video_gpu
         if gpu is not None and gpu.keyframes():
-            seconds = gpu.picture_seconds(vid, n)
-            inr = float(gpu.inr(seconds))
+            inr = float(gpu.inr(gpu.picture_seconds(vid, n)))
             description = "FLUX.2 klein on a rented GPU pod"
             note = "Estimate includes configured startup and may use a fallback rate; actual rental cost may differ."
         else:
-            gemini = float(v.pricing.image_inr("1K")) * n
-            zimage = float(v.pricing.zimage_inr(n))
-            inr = max(gemini, zimage)
-            description = "Gemini or Z-Image, subject to provider routing"
-            note = "Planning estimate for the more expensive configured image route; actual provider and cost can differ."
-        return JavaJson({"shots": n, "estimatedInr": round(inr, 2), "description": description, "note": note})
+            inr = float(v.shots.redo_quote_inr(vid, jobs))
+            gem = sum(1 for j in jobs if j["provider"] == "gemini_api")
+            description = f"{gem} on Gemini (Nano Banana), {len(jobs) - gem} on Z-Image"
+            note = ("Priced for the provider each picture will use now. If the provider, model or references change before the run, "
+                    "the redo is refused and you get a new quote.")
+        return JavaJson({"shots": n, "estimatedInr": round(inr, 2), "description": description, "note": note, "revision": rev,
+                         "quoteHash": quote.quote_hash(fields), "quote": fields})
 
     @app.post("/api/videos/{vid}/shots/redo")
     @guarded
     async def redo_shots(vid: uuid.UUID, request: Request):
         b = await body(request)
-        return JavaJson({"workflowId": v.videos.redo_shots(vid, ids(b.get("shotIds")), b.get("notes"), b.get("policy"))})
+        shot_ids = ids(b.get("shotIds"))
+        try:
+            a = v.videos.redo_shots(vid, shot_ids, b.get("notes"), b.get("policy"), b.get("revision"), b.get("idempotencyKey"),
+                                    b.get("quoteHash"), detail=True)
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: shot_snapshot(vid, shot_ids)) from None
+        return JavaJson(a)
 
     @app.post("/api/shots/{shot_id}/sources/{index}/upload")
     @guarded
@@ -261,6 +302,11 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
         origin = request.headers.get("x-reference-origin")
         if origin not in ("generated", "non-generated"):
             raise HTTPException(status_code=400, detail="Declare whether the reference is AI generated")
+        vid = v.shots.video_of_shot(shot_id)
+        try:
+            revisions.require(v.db, vid, request.headers.get("x-revision"), "This source upload")
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: shot_snapshot(vid, [shot_id])) from None
         data = bytearray()
         async for chunk in request.stream():
             data.extend(chunk)
@@ -273,7 +319,8 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
                 unquote(request.headers.get("x-reference-clearance", "")), origin == "generated")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return JavaJson(result, status_code=201)
+        rev = revisions.bump(v.db, vid)
+        return JavaJson({**result, "revision": rev} if isinstance(result, dict) else result, status_code=201)
 
     @app.get("/api/shots/{shot_id}/source-candidates")
     @guarded
@@ -292,17 +339,30 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
     async def bind_source(shot_id: uuid.UUID, index: int, request: Request):
         from studio.production.source_assets import bind
         b = await body(request)
-        bind(v.shots.db, shot_id, index, str(b.get("assetId", "")), str(b.get("clearanceNote") or ""))
-        return ok()
+        vid = v.shots.video_of_shot(shot_id)
+        try:
+            with v.db.transaction():
+                bind(v.shots.db, shot_id, index, str(b.get("assetId", "")), str(b.get("clearanceNote") or ""))
+                rev = revisions.bump_if(v.db, vid, b.get("revision"), "This source change")
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: shot_snapshot(vid, [shot_id])) from None
+        return JavaJson({"revision": rev})
 
     @app.put("/api/shots/{shot_id}/prompt")
     @guarded
     async def edit_shot_prompt(shot_id: uuid.UUID, request: Request):
-        p = (await body(request)).get("keyframePrompt")
+        b = await body(request)
+        p = b.get("keyframePrompt")
         if p is None or not str(p).strip() or len(p) > 4000:
             raise HTTPException(status_code=400, detail="keyframePrompt must not be blank and at most 4000 characters")
-        v.shots.edit_shot_prompt(shot_id, p)
-        return ok()
+        vid = v.shots.video_of_shot(shot_id)
+        try:
+            with v.db.transaction():
+                v.shots.edit_shot_prompt(shot_id, p)
+                rev = revisions.bump_if(v.db, vid, b.get("revision"), "This prompt edit")
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: shot_snapshot(vid, [shot_id])) from None
+        return JavaJson({"revision": rev})
 
     @app.get("/api/shots/{shot_id}/versions")
     @guarded
@@ -322,20 +382,35 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
         t = b.get("text")
         if t is None or not str(t).strip() or len(t) > 2000:
             raise HTTPException(status_code=400, detail="text must not be blank and at most 2000 characters")
-        return JavaJson(to_json(v.voice.edit_line(vid, index, t, b.get("spoken"))))
+        try:
+            with v.db.transaction():  # the edit and the revision move together; a stale revision rolls the edit back
+                line = v.voice.edit_line(vid, index, t, b.get("spoken"))
+                rev = revisions.bump_if(v.db, vid, b.get("revision"), "This line edit")
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: line_snapshot(vid, [index])) from None
+        return JavaJson({**to_json(line), "revision": rev})
 
     # ---- M2b clips
 
     @app.get("/api/videos/{vid}/clips/estimate")
     @guarded
     def clip_estimate(vid: uuid.UUID, kind: str, shotIds: Annotated[list[uuid.UUID] | None, Query()] = None):  # noqa: N803
-        return JavaJson(to_json(v.video.estimate(vid, kind, shotIds or None)))
+        est = to_json(v.video.estimate(vid, kind, shotIds or None))
+        rev = revisions.current(v.db, vid)  # the quote covers this revision and exactly the jobs the redo will send
+        est["revision"] = rev
+        est["quoteHash"] = quote.quote_hash(quote.clip_fields_from_request(rev, kind, v.video.quote_request(vid, kind, shotIds or None)))
+        return JavaJson(est)
 
     @app.post("/api/videos/{vid}/clips/redo")
     @guarded
     async def redo_clips(vid: uuid.UUID, request: Request):
         b = await body(request)
-        return JavaJson({"workflowId": v.videos.redo_clips(vid, ids(b.get("shotIds")), b.get("kind"))})
+        shot_ids = ids(b.get("shotIds"))
+        try:
+            a = v.videos.redo_clips(vid, shot_ids, b.get("kind"), b.get("revision"), b.get("idempotencyKey"), b.get("quoteHash"), detail=True)
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: shot_snapshot(vid, shot_ids)) from None
+        return JavaJson(a)
 
     @app.post("/api/videos/{vid}/clips/stop")
     @guarded
@@ -405,7 +480,34 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
     @guarded
     async def redo_lines(vid: uuid.UUID, request: Request):
         b = await body(request)
-        return JavaJson({"workflowId": v.videos.redo_lines(vid, b.get("lines"), b.get("style"))})
+        lines = b.get("lines")
+        try:
+            a = v.videos.redo_lines(vid, lines, b.get("style"), b.get("revision"), b.get("idempotencyKey"), detail=True)
+        except RevisionConflictError as e:
+            raise with_snapshot(e, lambda: line_snapshot(vid, lines)) from None
+        return JavaJson(a)
+
+    @app.get("/api/videos/{vid}/attempts")
+    @guarded
+    def attempts(vid: uuid.UUID):
+        """Every paid redo attempt of this video (newest first): what ran, at which revision, the provider asked and the one used."""
+        return JavaJson(Attempts(v.db).for_video(vid))
+
+    @app.post("/api/videos/{vid}/takes/reject")
+    @guarded
+    async def reject_take(vid: uuid.UUID, request: Request):
+        """{"kind": "image"|"clip"|"voice", "reason": "...", "shotId"?, "lineIndex"?, "assetId"?}: a take turned down, with why."""
+        b = await body(request)
+        shot = b.get("shotId")
+        asset_id = b.get("assetId")
+        v.videos.reject_take(vid, str(b.get("kind")), b.get("reason"), None if shot is None else uuid.UUID(shot), b.get("lineIndex"),
+                             None if asset_id is None else uuid.UUID(asset_id))
+        return ok()
+
+    @app.get("/api/videos/{vid}/takes/rejected")
+    @guarded
+    def rejected_takes(vid: uuid.UUID):
+        return JavaJson(v.videos.rejected_takes(vid))
 
     @app.put("/api/videos/{vid}/script/lines/{index}/voice")
     @guarded
@@ -434,7 +536,9 @@ def register_video_routes(app: FastAPI, v: VideoContext, JavaJson: type[Response
     @app.get("/api/videos/{vid}/production")
     @guarded
     def production(vid: uuid.UUID):
-        return JavaJson(v.read_model.production(vid))
+        out = v.read_model.production(vid)
+        out["revision"] = revisions.current(v.db, vid)  # send it back with every edit and redo
+        return JavaJson(out)
 
     # ---- assets, budget, stages, system
 

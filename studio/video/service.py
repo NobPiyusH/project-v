@@ -17,6 +17,8 @@ from typing import Any, Protocol
 
 from studio.db import Db
 from studio.planner.imported import initial_plan_json
+from studio.video import revision as revisions
+from studio.video.attempts import Attempt, Attempts, record_rejected
 from studio.workflow import queues
 from studio.workflow.stage import Stage, StageMode
 from studio.workflow.types import VideoRequest
@@ -123,32 +125,41 @@ class VideoService:
         self._record_decision(vid, stage, "rerun", "[" + ", ".join(s.name for s in stages) + "]")
         return stages
 
-    def redo_shots(self, vid: uuid.UUID, shot_ids: list[uuid.UUID] | None, notes: str | None, policy: str | None) -> str:
-        """Starts a per-shot redo; returns the redo's workflow id. Blocked only while the main run is rendering keyframes."""
+    def redo_shots(self, vid: uuid.UUID, shot_ids: list[uuid.UUID] | None, notes: str | None, policy: str | None, revision: Any = None,
+                   idempotency_key: str | None = None, quote_hash: str | None = None, detail: bool = False) -> Any:
+        """Starts a per-shot redo; returns the redo's workflow id (detail=True: the attempt). Blocked only while the main run is rendering
+        keyframes. revision: the script/shot-plan revision the owner saw (stale = revision_conflict); the same request again reconnects."""
         if not shot_ids:
             raise RuntimeError("Pick at least one shot")
         self._block_while(vid, ("KEYFRAMES", "ANIMATIC"), "Keyframes or the animatic are being made right now; wait until that finishes")
         p = "AUTO" if policy is None else policy.upper()
         if p not in ("AUTO", "PREMIUM", "FREE"):
             raise RuntimeError("policy must be AUTO, PREMIUM or FREE")
-        workflow_id = f"shot-redo-{vid}-{uuid.uuid4()}"
-        self.gateway.start(queues.SHOT_REDO_WORKFLOW, workflow_id,
-                           {"videoId": str(vid), "shotIds": [str(s) for s in shot_ids], "ownerNotes": notes, "policy": p})
-        log.info("image_redo_requested video=%s count=%d policy=%s workflow=%s", vid, len(shot_ids), p, workflow_id)
-        self._record_decision(vid, Stage.KEYFRAMES, "shot_redo", f"{notes or ''} [{len(shot_ids)} shot(s), {p}]")
-        return workflow_id
+        payload = {"videoId": str(vid), "shotIds": [str(s) for s in shot_ids], "ownerNotes": notes, "policy": p}
+        a = self._paid_redo(vid, "shot", payload["shotIds"], {"policy": p, "notes": notes or ""}, revision, idempotency_key, quote_hash,
+                            "shot-redo", queues.SHOT_REDO_WORKFLOW, payload, "This picture redo",
+                            lambda attempt: self._reject_shot_takes(vid, shot_ids, "keyframe_asset_id", "image", notes, attempt))
+        if not a.reconnected:
+            log.info("image_redo_requested video=%s count=%d policy=%s workflow=%s", vid, len(shot_ids), p, a.workflow_id)
+            self._record_decision(vid, Stage.KEYFRAMES, "shot_redo", f"{notes or ''} [{len(shot_ids)} shot(s), {p}]")
+        return a.json() if detail else a.workflow_id
 
-    def redo_clips(self, vid: uuid.UUID, shot_ids: list[uuid.UUID] | None, kind: str) -> str:
+    def redo_clips(self, vid: uuid.UUID, shot_ids: list[uuid.UUID] | None, kind: str, revision: Any = None, idempotency_key: str | None = None,
+                   quote_hash: str | None = None, detail: bool = False) -> Any:
         """Redo the clips of the given shots (draft or final). Blocked while the main run is making clips."""
         if not shot_ids:
             raise RuntimeError("Pick at least one shot")
         if kind not in ("draft", "final"):
             raise RuntimeError("kind must be draft or final")
         self._block_while(vid, ("DRAFT_GEN", "FINAL_GEN"), "Clips are being made right now; wait until that batch finishes")
-        workflow_id = f"clip-redo-{vid}-{uuid.uuid4()}"
-        self.gateway.start(queues.CLIP_REDO_WORKFLOW, workflow_id, {"videoId": str(vid), "shotIds": [str(s) for s in shot_ids], "kind": kind})
-        self._record_decision(vid, Stage.DRAFT_GEN if kind == "draft" else Stage.FINAL_GEN, "clip_redo", f"{kind} {len(shot_ids)} shot(s)")
-        return workflow_id
+        payload = {"videoId": str(vid), "shotIds": [str(s) for s in shot_ids], "kind": kind}
+        column = "draft_clip_asset_id" if kind == "draft" else "final_clip_asset_id"
+        a = self._paid_redo(vid, f"clip_{kind}", payload["shotIds"], {"kind": kind}, revision, idempotency_key, quote_hash, "clip-redo",
+                            queues.CLIP_REDO_WORKFLOW, payload, "This clip redo",
+                            lambda attempt: self._reject_shot_takes(vid, shot_ids, column, "clip", None, attempt))
+        if not a.reconnected:
+            self._record_decision(vid, Stage.DRAFT_GEN if kind == "draft" else Stage.FINAL_GEN, "clip_redo", f"{kind} {len(shot_ids)} shot(s)")
+        return a.json() if detail else a.workflow_id
 
     def footage(self, vid: uuid.UUID, shot_id: uuid.UUID, query: str | None, nasa_id: str | None, start_sec: float | None) -> str:
         """Real NASA footage for one shot: search (nasa_id None) or use a picked clip. Free."""
@@ -167,17 +178,88 @@ class VideoService:
         self.gateway.start(queues.CREATIVE_REVIEW_WORKFLOW, workflow_id, {"videoId": str(vid)})
         return workflow_id
 
-    def redo_lines(self, vid: uuid.UUID, line_indexes: list[int] | None, style_notes: str | None) -> str:
+    def redo_lines(self, vid: uuid.UUID, line_indexes: list[int] | None, style_notes: str | None, revision: Any = None,
+                   idempotency_key: str | None = None, detail: bool = False) -> Any:
         """Re-voice only the given lines. Blocked while the main run is voicing or building the animatic."""
         if not line_indexes:
             raise RuntimeError("Pick at least one line")
         self._block_while(vid, ("NARRATION", "ANIMATIC"), "The voice or the animatic is being made right now; wait until that finishes")
-        workflow_id = f"voice-redo-{vid}-{uuid.uuid4()}"
-        self.gateway.start(queues.VOICE_REDO_WORKFLOW, workflow_id,
-                           {"videoId": str(vid), "lineIndexes": list(line_indexes), "styleNotes": style_notes})
-        log.info("voice_redo_requested video=%s count=%d workflow=%s", vid, len(line_indexes), workflow_id)
-        self._record_decision(vid, Stage.NARRATION, "voice_redo", f"{style_notes or ''} [{', '.join(str(i) for i in line_indexes)}]")
-        return workflow_id
+        payload = {"videoId": str(vid), "lineIndexes": list(line_indexes), "styleNotes": style_notes}
+        a = self._paid_redo(vid, "voice", [int(i) for i in line_indexes], {"style": style_notes or ""}, revision, idempotency_key, None,
+                            "voice-redo", queues.VOICE_REDO_WORKFLOW, payload, "This voice redo",
+                            lambda attempt: self._reject_line_takes(vid, line_indexes, style_notes, attempt))
+        if not a.reconnected:
+            log.info("voice_redo_requested video=%s count=%d workflow=%s", vid, len(line_indexes), a.workflow_id)
+            self._record_decision(vid, Stage.NARRATION, "voice_redo", f"{style_notes or ''} [{', '.join(str(i) for i in line_indexes)}]")
+        return a.json() if detail else a.workflow_id
+
+    # ------------------------------------------------------------------------------------------------ paid redo attempts
+
+    def _paid_redo(self, vid: uuid.UUID, kind: str, targets: list[Any], params: dict[str, Any], revision: Any, key: str | None,
+                   quote_hash: str | None, prefix: str, workflow: str, payload: dict[str, Any], what: str,
+                   reject: Callable[[uuid.UUID], None]) -> Attempt:
+        """Checks the revision, then writes the attempt BEFORE dispatching: the same redo again reconnects instead of paying twice."""
+        rev = revisions.require(self.db, vid, revision, what)
+        attempts = Attempts(self.db)
+        a = attempts.begin(vid, kind, targets, rev, params, key, prefix)
+        stamp = {"attemptId": str(a.id), "revision": a.revision, "kind": kind, "quoteHash": quote_hash}
+        if a.reconnected:
+            if a.status == "REQUESTED" and self._older_than(a.id, 120):  # the first start may never have reached Temporal: same id, no double run
+                self._start_quietly(workflow, a.workflow_id, {**payload, "stamp": stamp})
+            return a
+        try:
+            reject(a.id)
+        except Exception as e:  # noqa: BLE001 - bookkeeping must never block the owner's redo
+            log.warning("Could not record the rejected take(s) of video %s: %s", vid, e)
+        try:
+            self.gateway.start(workflow, a.workflow_id, {**payload, "stamp": stamp})
+        except Exception as e:
+            attempts.started(a.id, False, f"Could not start: {e}")
+            raise
+        return a
+
+    def _older_than(self, attempt_id: uuid.UUID, seconds: int) -> bool:
+        rows = self.db.rows("SELECT created_at < now() - make_interval(secs => %(s)s) AS old FROM paid_attempt WHERE id = %(id)s",
+                            {"s": seconds, "id": attempt_id})
+        return bool(rows and rows[0]["old"])
+
+    def _start_quietly(self, workflow: str, workflow_id: str, arg: Any) -> None:
+        try:
+            self.gateway.start(workflow, workflow_id, arg)
+        except Exception as e:  # noqa: BLE001 - "already started" is the normal answer here
+            if "AlreadyStarted" not in type(e).__name__:
+                log.warning("Re-start of %s failed: %s", workflow_id, e)
+
+    def _reject_shot_takes(self, vid: uuid.UUID, shot_ids: list[uuid.UUID], column: str, kind: str, reason: str | None,
+                           attempt_id: uuid.UUID) -> None:
+        rows = self.db.rows(f"SELECT s.id, s.{column} AS asset FROM shot s JOIN scene sc ON sc.id = s.scene_id "  # noqa: S608 - fixed names
+                            "WHERE sc.video_id = %(v)s AND s.id = ANY(%(ids)s)", {"v": vid, "ids": [uuid.UUID(str(s)) for s in shot_ids]})
+        for r in rows:
+            if r["asset"] is not None:
+                record_rejected(self.db, vid, kind, reason, shot_id=r["id"], asset_id=r["asset"], attempt_id=attempt_id)
+
+    def _reject_line_takes(self, vid: uuid.UUID, indexes: list[int], reason: str | None, attempt_id: uuid.UUID) -> None:
+        rows = self.db.rows("SELECT beat_sheet_json::text AS b FROM script WHERE video_id = %(v)s ORDER BY version DESC LIMIT 1", {"v": vid})
+        if not rows:
+            return
+        wanted = {int(i) for i in indexes}
+        for ln in json.loads(rows[0]["b"]).get("lines") or []:
+            if ln.get("index") in wanted and ln.get("audioAssetId"):
+                record_rejected(self.db, vid, "voice", reason, line_index=int(ln["index"]), asset_id=ln["audioAssetId"], attempt_id=attempt_id)
+
+    def reject_take(self, vid: uuid.UUID, kind: str, reason: str | None, shot_id: uuid.UUID | None = None, line_index: int | None = None,
+                    asset_id: uuid.UUID | None = None) -> None:
+        """The owner turns a take down without redoing it yet (kept for cost per accepted second and taste learning)."""
+        if kind not in ("image", "clip", "voice"):
+            raise RuntimeError("kind must be image, clip or voice")
+        if not reason or not reason.strip():
+            raise RuntimeError("Say why this take is rejected")
+        self._video(vid, "id")
+        record_rejected(self.db, vid, kind, reason, shot_id=shot_id, line_index=line_index, asset_id=asset_id)
+
+    def rejected_takes(self, vid: uuid.UUID) -> list[dict[str, Any]]:
+        return self.db.rows("SELECT id, kind, shot_id, line_index, asset_id, attempt_id, reason, created_at FROM rejected_take "
+                            "WHERE video_id = %(v)s ORDER BY created_at DESC", {"v": vid})
 
     # ------------------------------------------------------------------------------------------------ reads
 

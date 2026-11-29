@@ -217,7 +217,8 @@ def test_save_keyframes_stores_assets_costs_and_reports_provider_health(world):
         KeyframeOutput(req.jobs[1].shot_id, "s3://b/b.jpg", "modal_zimage", "z-image", 8, 2.0, None, None, None),
         KeyframeOutput(req.jobs[2].shot_id, None, "modal_zimage", None, None, None, None, "boom", None)], 12.5))
     assert res.summary == "2/3 keyframes (1 hero via Nano Banana, 1 via Z-Image on Modal); 1 failed: boom."
-    assert scalar(db, "SELECT count(*) FROM shot WHERE keyframe_asset_id IS NOT NULL AND status = 'READY'") == 2
+    assert scalar(db, "SELECT count(*) FROM shot s JOIN scene sc ON sc.id = s.scene_id WHERE sc.video_id = %(v)s "  # this video only: the
+                  "AND s.keyframe_asset_id IS NOT NULL AND s.status = 'READY'", v=video) == 2  # scratch database is shared by the session
     assert db.rows("SELECT status, error FROM shot WHERE id = %(i)s", {"i": ids[2]})[0] == {"status": "FAILED", "error": "boom"}
     mimes = db.rows("SELECT mime_type FROM asset WHERE video_id = %(v)s AND kind = 'image' ORDER BY mime_type", {"v": video})
     assert [m["mime_type"] for m in mimes] == ["image/jpeg", "image/png"]

@@ -117,7 +117,9 @@ def test_shot_redo_guards_and_workflow(svc):
     wid = s.redo_shots(vid, [shot], "warmer", "premium")
     wf, started_id, arg = gw.started[-1]
     assert wf == queues.SHOT_REDO_WORKFLOW and started_id == wid and wid.startswith(f"shot-redo-{vid}-")
+    stamp = arg.pop("stamp")  # edit and redo safety: the attempt written before dispatch, at the revision the owner saw
     assert arg == {"videoId": str(vid), "shotIds": [str(shot)], "ownerNotes": "warmer", "policy": "PREMIUM"}
+    assert stamp["kind"] == "shot" and stamp["revision"] == 1 and stamp["attemptId"] in wid
     assert db.rows("SELECT notes FROM approval WHERE decision = 'shot_redo'")[0]["notes"] == "warmer [1 shot(s), PREMIUM]"
 
 

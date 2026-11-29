@@ -848,6 +848,19 @@ async def _failed(video_id: str, mark: str, ids: list[Any], reason_prefix: str, 
 SHOT_REDO = dict(start_to_close_timeout=timedelta(minutes=5), retry_policy=_retry(None, None, 10))
 # Budget-checked request: never retried after a budget refusal (it may wait for a pod start of 8-18 min: retries join it, see VideoGpu).
 GUARDED_LONG = dict(start_to_close_timeout=timedelta(minutes=5), retry_policy=_retry(None, None, 8, [BUDGET_ERROR]))
+# Edit and redo safety (29 Nov 2026): an owner's redo carries a stamp (attempt id, revision, quote). Only new runs have one, and only they
+# take the patched path: the request activity gets the stamp, and the attempt is closed with the provider used or the failure reason.
+EDIT_SAFETY = "2026-11-29-edit-redo-safety"
+
+
+def _stamped(r: dict[str, Any]) -> dict[str, Any] | None:
+    stamp = r.get("stamp")
+    return stamp if stamp and workflow.patched(EDIT_SAFETY) else None
+
+
+async def _close(v: str, stamp: dict[str, Any] | None, request: Any, result: Any, error: str | None) -> None:
+    if stamp:
+        await _ctl("finish_attempt", v, stamp, request, result, error, opts=SHOT_REDO)
 
 
 @workflow.defn(name=queues.SHOT_REDO_WORKFLOW)
@@ -855,9 +868,11 @@ class ShotRedoWorkflow:
     @workflow.run
     async def run(self, r: dict[str, Any]) -> dict[str, Any]:
         v, shots = r["videoId"], r["shotIds"]
+        stamp = _stamped(r)
         await _ctl("mark_shots", v, shots, "REDOING", None, opts=SHOT_REDO)
         try:
-            request = await _ctl("shot_keyframe_request", v, shots, r.get("ownerNotes"), r.get("policy"), opts=GUARDED_LONG)
+            request = await _ctl("shot_keyframe_request", v, shots, r.get("ownerNotes"), r.get("policy"), *([stamp] if stamp else []),
+                                 opts=GUARDED_LONG)
             media = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minutes=30), heartbeat_timeout=timedelta(minutes=10),
                          schedule_to_close_timeout=timedelta(hours=6), retry_policy=_retry(15, None, 3))
             if workflow.patched("2026-11-26-reference-shot-single-attempt") and any(j.get("referenceAssets") for j in request.get("jobs", [])):
@@ -873,10 +888,16 @@ class ShotRedoWorkflow:
                     for shot_id in shots:
                         message = failures.get(str(shot_id), "Image provider returned no result")
                         await _ctl("mark_shots", v, [shot_id], "FAILED", message[:400], opts=SHOT_REDO)
-                    return _result("Shot redo failed: " + "; ".join(failures.values())[:400])
-            return await _ctl("save_keyframes", v, request, result, opts=SHOT_REDO)
+                    out = _result("Shot redo failed: " + "; ".join(failures.values())[:400])
+                    await _close(v, stamp, None, None, out["summary"])
+                    return out
+            saved = await _ctl("save_keyframes", v, request, result, opts=SHOT_REDO)
+            await _close(v, stamp, request, result, None)
+            return saved
         except ActivityError as failure:
-            return await _failed(v, "mark_shots", shots, "Shot redo", failure)
+            out = await _failed(v, "mark_shots", shots, "Shot redo", failure)
+            await _close(v, stamp, None, None, out["summary"])
+            return out
 
 
 @workflow.defn(name=queues.CLIP_REDO_WORKFLOW)
@@ -884,12 +905,18 @@ class ClipRedoWorkflow:
     @workflow.run
     async def run(self, r: dict[str, Any]) -> dict[str, Any]:
         v, shots = r["videoId"], r["shotIds"]
+        stamp = _stamped(r)
         try:
-            request = await _ctl("clip_request", v, r["kind"], shots, opts=GUARDED_LONG)
+            request = await _ctl("clip_request", v, r["kind"], shots, *([stamp] if stamp else []), opts=GUARDED_LONG)
             # Never retried: a retry would pay for the clips again.
-            return await _ctl("save_clips", v, request, await _media("generate_clips", request, CLIP_MEDIA), opts=GUARDED_LONG)
+            result = await _media("generate_clips", request, CLIP_MEDIA)
+            saved = await _ctl("save_clips", v, request, result, opts=GUARDED_LONG)
+            await _close(v, stamp, request, result, None)
+            return saved
         except ActivityError as failure:
-            return await _failed(v, "mark_clips", shots, "Clip redo", failure)
+            out = await _failed(v, "mark_clips", shots, "Clip redo", failure)
+            await _close(v, stamp, None, None, out["summary"])
+            return out
 
 
 @workflow.defn(name=queues.VOICE_REDO_WORKFLOW)
@@ -897,16 +924,21 @@ class VoiceRedoWorkflow:
     @workflow.run
     async def run(self, r: dict[str, Any]) -> dict[str, Any]:
         v, lines = r["videoId"], r["lineIndexes"]
+        stamp = _stamped(r)
         await _ctl("mark_lines", v, lines, "REDOING", None, opts=SHOT_REDO)
         try:
             guarded = dict(start_to_close_timeout=timedelta(minutes=2), retry_policy=_retry(None, None, 3, [BUDGET_ERROR]))
-            request = await _ctl("line_narration_request", v, lines, r.get("styleNotes"), opts=guarded)
+            request = await _ctl("line_narration_request", v, lines, r.get("styleNotes"), *([stamp] if stamp else []), opts=guarded)
             media = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minutes=20), heartbeat_timeout=timedelta(minutes=10),
                          schedule_to_close_timeout=timedelta(hours=6), retry_policy=_retry(15, None, 3))
             result = await _media("synthesize_narration", request, media)
-            return await _ctl("save_line_narration", v, result, request["style"], opts=SHOT_REDO)
+            saved = await _ctl("save_line_narration", v, result, request["style"], opts=SHOT_REDO)
+            await _close(v, stamp, request, result, None)
+            return saved
         except ActivityError as failure:
-            return await _failed(v, "mark_lines", lines, "Voice redo", failure)
+            out = await _failed(v, "mark_lines", lines, "Voice redo", failure)
+            await _close(v, stamp, None, None, out["summary"])
+            return out
 
 
 @workflow.defn(name=queues.FOOTAGE_WORKFLOW)

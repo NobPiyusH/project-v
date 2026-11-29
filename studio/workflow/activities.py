@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from studio.api import plan_preview
+from studio.ledger import quote
 from studio.media.types import (
     AnimaticResult,
     AssemblyResult,
@@ -40,6 +41,7 @@ from studio.media.wire import from_json, to_json
 from studio.production.records import ImagePolicy
 from studio.production.redo_policy import redo_is_paid, redo_what
 from studio.production.support import diagram_shot
+from studio.video import redo_stamp
 from studio.video.clip_progress import ClipProgress
 from studio.workflow.codec import inspection_report_json, stage_result_json
 from studio.workflow.stage import Stage, StageMode
@@ -186,16 +188,37 @@ class ControlActivities:
         and when the clips stage is over."""
         self.shots.release_gpu(_id(video_id), why)
 
-    def shot_keyframe_request(self, video_id: str, shot_ids: list[str], owner_notes: str | None, policy: str | None) -> dict[str, Any]:
-        return to_json(self.shots.shot_keyframe_request(_id(video_id), _ids(shot_ids), owner_notes, ImagePolicy["AUTO" if policy is None else policy]))
+    def shot_keyframe_request(self, video_id: str, shot_ids: list[str], owner_notes: str | None, policy: str | None,
+                              stamp: dict[str, Any] | None = None) -> dict[str, Any]:
+        """stamp (an owner's redo, studio/video/redo_stamp.py): revision and quote are checked before anything is rented or called."""
+        vid, ids, pol = _id(video_id), _ids(shot_ids), ImagePolicy["AUTO" if policy is None else policy]
+        if not stamp:
+            return to_json(self.shots.shot_keyframe_request(vid, ids, owner_notes, pol))
+        rev, planned = redo_stamp.check(self.db, vid, stamp, "This picture redo",
+                                        lambda r: quote.keyframe_fields(r, self.shots.redo_quote_jobs(vid, ids or [], pol)))
+        req = to_json(self.shots.shot_keyframe_request(vid, ids, owner_notes, pol))
+        providers = ", ".join(sorted({str(j["provider"]) for j in req.get("jobs") or [] if j.get("provider")})) or None
+        return redo_stamp.stamp_request(self.db, req, stamp, rev, planned, quote.keyframe_fields_from_request(rev, req), providers, None,
+                                        lambda: self.shots.release_gpu(vid, "redo refused: quote changed") if req.get("gpuUrl") else None)
+
+    def finish_attempt(self, video_id: str, stamp: dict[str, Any], request: dict[str, Any] | None, result: dict[str, Any] | None,
+                       error: str | None) -> None:
+        """Closes an owner's paid redo attempt: SUCCEEDED with the provider that answered, or FAILED with the reason."""
+        redo_stamp.finish(self.db, _id(video_id), stamp, request, result, error)
 
     def mark_shots(self, video_id: str, shot_ids: list[str], status: str | None, error: str | None) -> None:
         self.shots.mark_shots(_id(video_id), _ids(shot_ids), status, error)
 
     # ---- per-line voice redo
 
-    def line_narration_request(self, video_id: str, line_indexes: list[int], style_notes: str | None) -> dict[str, Any]:
-        return to_json(self.voice.line_narration_request(_id(video_id), list(line_indexes), style_notes))
+    def line_narration_request(self, video_id: str, line_indexes: list[int], style_notes: str | None,
+                               stamp: dict[str, Any] | None = None) -> dict[str, Any]:
+        vid = _id(video_id)
+        if not stamp:
+            return to_json(self.voice.line_narration_request(vid, list(line_indexes), style_notes))
+        rev, _ = redo_stamp.check(self.db, vid, stamp, "This voice redo", None)
+        req = to_json(self.voice.line_narration_request(vid, list(line_indexes), style_notes))
+        return redo_stamp.stamp_request(self.db, req, stamp, rev, None, None, str(req.get("voiceProvider") or "auto"), None)
 
     def save_line_narration(self, video_id: str, result: dict[str, Any], style: str | None) -> dict[str, Any]:
         return stage_result_json(self.voice.save_line_narration(_id(video_id), from_json(NarrationResult, result), style))
@@ -255,11 +278,20 @@ class ControlActivities:
     def clip_estimate(self, video_id: str, kind: str, shot_ids: list[str] | None) -> dict[str, Any]:
         return to_json(self.video.estimate(_id(video_id), kind, _ids(shot_ids)))
 
-    def clip_request(self, video_id: str, kind: str, shot_ids: list[str] | None) -> dict[str, Any]:
-        request = self.video.clip_request(_id(video_id), kind, _ids(shot_ids))
-        self.clip_progress.start_batch(_id(video_id))
-        self.video.mark_clips(_id(video_id), [_id(j.shot_id) for j in request.jobs], "RENDERING", None)
-        return to_json(request)
+    def clip_request(self, video_id: str, kind: str, shot_ids: list[str] | None, stamp: dict[str, Any] | None = None) -> dict[str, Any]:
+        vid, ids = _id(video_id), _ids(shot_ids)
+        rev = planned = None
+        if stamp:
+            rev, planned = redo_stamp.check(self.db, vid, stamp, "This clip redo",
+                                            lambda r: quote.clip_fields_from_request(r, kind, self.video.quote_request(vid, kind, ids)))
+        request = self.video.clip_request(vid, kind, ids)
+        out = to_json(request)
+        if stamp and rev is not None:
+            out = redo_stamp.stamp_request(self.db, out, stamp, rev, planned, quote.clip_fields_from_request(rev, kind, out), request.provider,
+                                           float(request.estimate_inr), lambda: self.video.release_gpu(vid, "redo refused: quote changed"))
+        self.clip_progress.start_batch(vid)
+        self.video.mark_clips(vid, [_id(j.shot_id) for j in request.jobs], "RENDERING", None)
+        return out
 
     def save_clips(self, video_id: str, request: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         req = from_json(ClipRequest, request)

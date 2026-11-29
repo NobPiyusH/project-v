@@ -15,7 +15,7 @@ from studio.agents.jfmt import fixed, jround, string_hash
 from studio.assets import asset_store as lic
 from studio.assets.asset_store import NewAsset
 from studio.assets.cache import keyframe_key
-from studio.ledger.budget_guard import GEMINI
+from studio.ledger.budget_guard import GEMINI, BudgetExceededError
 from studio.media.types import (
     KeyframeJob,
     KeyframeRequest,
@@ -31,6 +31,7 @@ from studio.production.records import ImagePolicy, StoredScript
 from studio.production.support import ProductionDeps, StageSupport, diagram_shot, round3, stock_shot
 from studio.production.video_gpu import POD, VideoGpu
 from studio.routing.router import Candidate
+from studio.video import revision as revisions
 from studio.workflow.types import StageResult
 
 # Image and video models can't spell (a planned "text overlay" came out as "NO KO"); words a viewer must read are overlayText, drawn by the
@@ -77,7 +78,7 @@ class ShotStage(StageSupport):
         """A stage between the keyframes and the clips started: restart the hold's idle clock. True while a pod is held."""
         return self.video_gpu is not None and self.video_gpu.touch(video_id)
 
-    def route_keyframes(self, video_id: uuid.UUID, hero: bool, images: int, policy: ImagePolicy) -> str:
+    def route_keyframes(self, video_id: uuid.UUID, hero: bool, images: int, policy: ImagePolicy, log: bool = True) -> str:
         """M3a: one routed decision per class of shot (hero / standard) instead of a fixed rule. The owner's image policy is the preference
         (PREMIUM = Gemini, FREE = Z-Image); in AUTO the router's floors decide: hero keyframes need quality 7 (Gemini), standard ones are
         fine at 5-6 (Z-Image, cheaper). Gemini's estimate includes the reserve kept for voice and music, so a batch never eats it.
@@ -90,8 +91,36 @@ class ShotStage(StageSupport):
             gemini += pricing.gemini_reserve_inr()
         preferred = {ImagePolicy.PREMIUM: GEMINI_IMAGE, ImagePolicy.FREE: ZIMAGE, ImagePolicy.AUTO: None}[policy]
         choice = self.router.choose(video_id, "KEYFRAMES", "image.keyframe.hero" if hero else "image.keyframe.standard",
-                                    [Candidate(GEMINI_IMAGE, gemini), Candidate(ZIMAGE, pricing.zimage_inr(images))], preferred, True)
+                                    [Candidate(GEMINI_IMAGE, gemini), Candidate(ZIMAGE, pricing.zimage_inr(images))], preferred, log)
         return "gemini_api" if choice.provider_id == GEMINI_IMAGE else "modal_zimage"
+
+    def redo_quote_jobs(self, video_id: uuid.UUID, shot_ids: list[uuid.UUID], policy: ImagePolicy) -> list[dict[str, Any]]:
+        """The pictures a per-shot redo would make, with the provider, model and reference assets its request will use (same choices as
+        _build_keyframe_request; nothing is logged, rented or called). The estimate and the run both hash this (studio/ledger/quote.py)."""
+        from studio.production.source_assets import reference_inputs
+        only = set(shot_ids)
+        wanted = [s for s in self.shots(video_id) if s["id"] in only and not diagram_shot(s) and not stock_shot(s)]
+        heroes = sum(1 for s in wanted if s["priority"] == "hero")
+        on_pod = self.video_gpu is not None and self.video_gpu.keyframes()
+        hero_provider = standard_provider = POD if on_pod else None
+        if not on_pod:
+            def route(hero: bool, n: int) -> str:
+                try:
+                    return self.route_keyframes(video_id, hero, n, policy, log=False)
+                except BudgetExceededError:  # nothing fits now: quote the preferred route; the run itself is then refused with the reasons
+                    return "gemini_api" if policy == ImagePolicy.PREMIUM or (policy == ImagePolicy.AUTO and hero) else "modal_zimage"
+            hero_provider = None if heroes == 0 else route(True, heroes)
+            standard_provider = None if heroes == len(wanted) else route(False, len(wanted) - heroes)
+        return [{"shot": str(s["id"]), "provider": hero_provider if s["priority"] == "hero" else standard_provider,
+                 "model": "flux2-klein" if on_pod else None, "refs": [r["assetId"] for r in reference_inputs(self.db, s)]} for s in wanted]
+
+    def redo_quote_inr(self, video_id: uuid.UUID, jobs: list[dict[str, Any]]) -> Decimal:
+        """What those pictures cost, by the provider each one will really use."""
+        if any(j["provider"] == POD for j in jobs):
+            return self.video_gpu.inr(self.video_gpu.picture_seconds(video_id, len(jobs)))
+        gemini = sum(1 for j in jobs if j["provider"] == "gemini_api")
+        others = len(jobs) - gemini
+        return self.d.pricing.image_inr("1K") * gemini + (self.d.pricing.zimage_inr(others) if others else Decimal(0))
 
     # ---------------------------------------------------------------------------------------------- shot plan
 
@@ -220,6 +249,7 @@ class ShotStage(StageSupport):
                     {"id": uuid.uuid4(), "scene": scene_id, "ord": i, "dur": round3(times[i][1]), "type": s.shotType, "move": s.cameraMove,
                      "desc": s.description, "prompt": json.dumps(prompt, separators=(",", ":")), "prio": priority,
                      "overlay": None if _blank(s.overlayText) else s.overlayText})
+            revisions.bump(self.db, video_id)  # a new shot plan: edits and redos based on the old one are stale
         warning = "" if timing.warning is None else " " + timing.warning
         if bank is not None and not bank.empty():
             warning += f" Bank: {len(bank.characters or [])} characters, {len(bank.locations or [])} locations pasted word for word."

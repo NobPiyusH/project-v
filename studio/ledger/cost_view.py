@@ -68,6 +68,8 @@ class CostView:
                 _add(by_pod, m.group(1), r)
         total = sum((Decimal(r["amount_inr"]) for r in entries), Decimal(0))
         seconds = self._finished_seconds(video_id)
+        accepted, accepted_from = self._accepted_seconds(video_id, seconds)
+        rejected = self._rejected(video_id)
         budget = self._budget.video_budget(video_id)
         return {
             "videoId": video_id,
@@ -77,10 +79,34 @@ class CostView:
             "overCap": budget["capInr"] is not None and total > budget["capInr"],
             "finishedSeconds": seconds,
             "costPerSecondInr": (total / Decimal(str(seconds))).quantize(Decimal("0.0001")) if seconds else None,
+            # Gennie lesson: most takes are rejected, so the honest number is everything spent (misses included) per accepted second.
+            "acceptedSeconds": accepted,
+            "acceptedFrom": accepted_from,
+            "costPerAcceptedSecondInr": (total / Decimal(str(accepted))).quantize(Decimal("0.0001")) if accepted else None,
+            "rejectedTakes": sum(r["n"] for r in rejected),
+            "rejectedByKind": {r["kind"]: r["n"] for r in rejected},
             "perStage": list(by_stage.values()),
             "perProvider": sorted(by_provider.values(), key=lambda e: -e["amountInr"]),
             "perPod": sorted(by_pod.values(), key=lambda e: -e["amountInr"]),
         }
+
+    def _accepted_seconds(self, video_id: uuid.UUID, finished: float | None) -> tuple[float | None, str | None]:
+        """Seconds of finished video the owner accepted: the master when there is one, else the clips chosen so far on each shot."""
+        if finished:
+            return finished, "master"
+        rows = self._db.rows(
+            """
+            SELECT COALESCE(sum(a.duration_sec), 0) AS s FROM shot s JOIN scene sc ON sc.id = s.scene_id
+            JOIN asset a ON a.id = COALESCE(s.final_clip_asset_id, s.draft_clip_asset_id, s.footage_asset_id)
+            WHERE sc.video_id = %(v)s
+            """,
+            {"v": video_id},
+        )
+        d = float(rows[0]["s"] or 0) if rows else 0.0
+        return (round(d, 3), "chosen clips") if d > 0 else (None, None)
+
+    def _rejected(self, video_id: uuid.UUID) -> list[dict[str, Any]]:
+        return self._db.rows("SELECT kind, count(*) AS n FROM rejected_take WHERE video_id = %(v)s GROUP BY kind", {"v": video_id})
 
     def _finished_seconds(self, video_id: uuid.UUID) -> float | None:
         rows = self._db.rows(

@@ -24,6 +24,7 @@ from studio.media.types import Finding, ImageReviewRequest, ImageReviewResult, R
 from studio.planner.imported import load as load_imported
 from studio.production.records import StoredLine, StoredScript
 from studio.production.support import ProductionDeps, StageSupport
+from studio.video import revision as revisions
 from studio.workflow.stage import Stage
 
 FAIL_AT = 2  # scores at or below this are a FAIL; one above is a WARN
@@ -184,6 +185,7 @@ class CreativeDirector(StageSupport):
     def apply_suggested_prompts(self, video_id: uuid.UUID, shot_ids: list[uuid.UUID]) -> None:
         """Before a targeted redo: the suggested prompts become the shots' prompts (owner-edited prompts are kept)."""
         ids = {str(i) for i in shot_ids}
+        changed = False
         with self.db.transaction():
             for s in self.shots(video_id):
                 if _id(s) not in ids:
@@ -195,6 +197,9 @@ class CreativeDirector(StageSupport):
                     p["keyframePrompt"] = suggested
                     p["revisedBy"] = "creative_director"
                     self._save_prompt(s, p)
+                    changed = True
+            if changed:
+                revisions.bump(self.db, video_id)  # the prompts changed: a redo based on the old text is stale
 
     def reports(self, video_id: uuid.UUID) -> list[dict[str, Any]]:
         """Latest report card per reviewed stage, for the dashboard."""

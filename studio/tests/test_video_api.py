@@ -77,6 +77,7 @@ def test_the_read_routes_match_the_java_shapes(a):
     detail.pop("approve_paid_first", None)  # additive: hold before run
     shape_ok("/api/videos/{id}", detail)
     prod = a.c.get(f"/api/videos/{video}/production").json()
+    assert isinstance(prod.pop("revision"), int)  # additive: the edit/redo version stamp
     shape_ok("/api/videos/{id}/production", prod)
     assert prod["shots"][0]["id"] == str(shot)
     shape_ok("/api/videos/{id}/producer", a.c.get(f"/api/videos/{video}/producer").json())

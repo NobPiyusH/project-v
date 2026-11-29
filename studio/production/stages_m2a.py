@@ -40,6 +40,7 @@ from studio.production import timing as nt
 from studio.production.records import AudioVersion, StoredLine, StoredScript
 from studio.production.support import StageSupport, round3, with_lines
 from studio.provider.caps import check_provider_budget
+from studio.video import revision as revisions
 from studio.workflow.types import StageResult
 
 
@@ -120,6 +121,7 @@ class StoryStage(StageSupport):
                 "VALUES (%(id)s, %(v)s, %(ver)s, %(md)s, CAST(%(beats)s AS jsonb), %(words)s, %(est)s)",
                 {"id": uuid.uuid4(), "v": video_id, "ver": stored.version, "md": md, "beats": _dumps(stored), "words": words,
                  "est": jround(words / 2.3)})
+            revisions.bump(self.db, video_id)  # a new script: edits and redos based on the old one are stale
         spoken = sum(1 for ln in lines if ln.spoken)
         warn = narration_check.check_spoken_total([ln.text for ln in lines if ln.spoken], float(plan.durationSec), plan.language).warnings
         note = "" if not warn else " Heads-up: " + "; ".join(warn) + "."  # the plan's length is the slot; a too-long script gets a slowed or cut edit

@@ -26,6 +26,7 @@ from studio.assets.asset_store import NewAsset
 from studio.assets.cache import clip_key
 from studio.ledger.budget_guard import GEMINI, BudgetExceededError
 from studio.media.types import ClipEstimate, ClipJob, ClipRequest, ClipResult
+from studio.media.wire import to_json
 from studio.planner.imported import load as load_imported
 from studio.production import camera
 from studio.production.support import ProductionDeps, StageSupport, diagram_shot
@@ -184,6 +185,20 @@ class VideoStage(StageSupport):
             summary = (f"Ready to make {len(jobs)} {what} on Modal H100: about ₹{_hu(inr, 0)} (${fixed(usd, 2)}) of GPU and "
                        f"{fixed(math.ceil(wall), 0)} min. ₹{left} of this month's GPU cap left.")
         return ClipEstimate(kind, len(jobs) + drawn, gpu, inr, usd, wall, bool(jobs) and inr > self.auto_approve_inr, summary + drawn_note)
+
+    def quote_request(self, video_id: uuid.UUID, kind: str, only: list[uuid.UUID] | None) -> dict[str, Any]:
+        """The cost-bearing part of the request clip_request would build now (provider, model, jobs), with nothing logged or rented. The
+        estimate route and the stamped redo both hash it (studio/ledger/quote.py)."""
+        if self._on_broker(kind):
+            provider, use_omni = "pod", False
+        else:
+            try:
+                use_omni = self.route_omni(video_id, kind, only, False)
+            except BudgetExceededError:
+                use_omni = self.omni(kind)
+            provider = "omni" if use_omni else "wan"
+        jobs = self.jobs(video_id, kind, only, use_omni)
+        return {"provider": provider, "omniModel": self.omni_model if use_omni else None, "jobs": [to_json(j) for j in jobs]}
 
     def clip_request(self, video_id: uuid.UUID, kind: str, only: list[uuid.UUID] | None) -> ClipRequest:
         """The batch for the media worker. Refused (non-retryable) when it would break the monthly GPU cap."""
