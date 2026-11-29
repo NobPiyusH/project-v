@@ -31,3 +31,4 @@ Written while running the Earth-rings proof, the motion A/B and the real-life mo
 | K | gpu_pod_lease | Two old unreleased leases (projectv-motionblock, projectv-salad-*) from earlier days still show as open. | Close leases whose pod no longer exists (watchdog sweep). | tiny |
 | L | test suite | Tests write `zz_test_*` rows into the real database. | Point the suite at a scratch database. | medium |
 | M | motion test | "Looking up" from behind is not visible in any setting. | Planner rule: an action on the face or head needs a side or front view. | tiny |
+| N | studio-worker.log 15:3x | A refused GPU rental (monthly cap) was retried 10 times (control.keyframe_request attempts 1-10) before the stage failed: slow, noisy logs. | Make NoGpuAvailableError a non-retryable Temporal error, so a cap refusal fails at once with its plain reason. | tiny |
