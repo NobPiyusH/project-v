@@ -57,6 +57,9 @@ async def run(settings: Settings) -> None:
         log.exception("The video lane failed to start; the worker runs the Dream Shorts lane only")
     if ctx is None and vctx is None:
         raise RuntimeError("neither lane could start: see the errors above")
+    from studio import keep_awake
+
+    keep_awake.start(db)  # the laptop must not sleep while a GPU pod bills (observation A)
     log.info("Python worker (video=%s, Dream=%s) listening on projectv-control-py at %s", vctx is not None, ctx is not None, settings.temporal_address)
     await build(client, ctx, vctx).run()
 

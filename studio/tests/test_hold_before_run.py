@@ -246,3 +246,22 @@ def test_a_video_made_from_a_plan_file_asks_first_by_default_and_the_flag_can_be
     with pytest.raises(LookupError):
         svc.set_approve_paid_first(uuid.uuid4(), True)
     assert json.dumps(started[0][1]).startswith('"video-')
+
+
+def test_hold_check_says_a_gpu_limit_is_used_up_instead_of_asking_to_spend(acts, monkeypatch):
+    from decimal import Decimal
+
+    db, c, _, video = acts
+    msg = "This month's RunPod limit ($15.00, set by you) is used up: $15.00 spent; resets 1 Dec."
+
+    class Pod:
+        def keyframes(self): return True
+        def clips(self, kind): return True
+        def picture_seconds(self, vid, n): return 60.0 * n
+        def inr(self, seconds): return Decimal("48")
+        def cap_refusal(self, usd): return msg
+
+    monkeypatch.setattr(c.shots, "video_gpu", Pod())
+    g = c.hold_check(str(video), "KEYFRAMES", True)
+    assert g["hold"] is True and g["blocked"] == msg and g["text"].startswith("Can't start") and msg in g["text"]
+    assert "Nothing was spent" in g["text"] and "Approve to run it" not in g["text"]

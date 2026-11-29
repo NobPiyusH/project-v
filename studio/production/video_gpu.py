@@ -112,6 +112,8 @@ class VideoGpu:
         self._pool = ThreadPoolExecutor(thread_name_prefix="video-gpu-start")
         # How long one call waits for the pod; kept under the 5-minute activity limit. A test can shorten it.
         self.start_wait_seconds = 240.0
+        self._timer: threading.Thread | None = None
+        self.timer_seconds = 30.0  # the hold and idle checks run in the process that holds the pod (the control-plane worker)
 
     def clips(self, kind: str) -> bool:
         """Clips of this kind (draft | final) go to the broker's pod."""
@@ -143,6 +145,18 @@ class VideoGpu:
         """Rupees at the cheapest live price for this many pod seconds."""
         return self.gpu.inr(seconds)
 
+    def cap_refusal(self, usd: float) -> str | None:
+        """A GPU limit the owner set that this step (about usd dollars) would hit, in plain words; None when it fits or cannot be read
+        (the rental itself still checks every limit)."""
+        check = getattr(self.gpu, "cap_refusal", None)
+        if check is None:
+            return None
+        try:
+            return check(usd)
+        except Exception as e:  # noqa: BLE001 - a figure that cannot be read must not block the question; the rental checks again
+            log.warning("Could not check the GPU limits before asking: %s", e)
+            return None
+
     def one_pod_ready(self) -> bool:
         """One-pod mode is on and both the keyframes and the draft clips go to the broker's pod (the only case where a pod can be reused)."""
         return self.one_pod and self.keyframes() and self.clips(DRAFT)
@@ -160,6 +174,7 @@ class VideoGpu:
         runs in the background and survives an activity timeout: a call that waits `start_wait_seconds` without the pod being ready
         raises, and the Temporal retry joins the same start instead of renting a second pod."""
         self._require_broker()
+        self._ensure_timer()
         with self._lock:
             was_kept = self._kept.pop(video_id, None) is not None  # the stage this pod waited for has started: it is in use again
         if was_kept:
@@ -212,16 +227,38 @@ class VideoGpu:
             return
         if cap > 0 and spent >= cap:
             self.release(video_id, "daily GPU cap reached while the pod was held")
-            raise RuntimeError(f"Daily GPU cap reached (${spent:.2f} of ${cap:.2f}); the held pod was ended and nothing more is rented today."
+            from studio.gpu.broker.broker import NoGpuAvailableError
+
+            raise NoGpuAvailableError(f"Daily GPU cap reached (${spent:.2f} of ${cap:.2f}); the held pod was ended and nothing more is rented today."
                                " Press Retry after 00:00 UTC, or raise pricing.gpuBroker.dailyCapUsd in config/providers.yaml.")
 
-    def keep(self, video_id: uuid.UUID) -> bool:
+    def _ensure_timer(self) -> None:
+        """Starts (once per process) the thread that ends stale holds. The API's periodic job lives in another process, which does not see
+        the pods this process holds."""
+        with self._lock:
+            if self._timer is not None:
+                return
+
+            def run() -> None:
+                while True:
+                    try:
+                        self.release_stale_holds(datetime.now(UTC))
+                    except Exception as e:  # noqa: BLE001 - the timer must never die
+                        log.warning("Video GPU hold check failed: %s", e)
+                    threading.Event().wait(self.timer_seconds)
+
+            self._timer = threading.Thread(target=run, name="video-gpu-holds", daemon=True)
+            self._timer.start()
+
+    def keep(self, video_id: uuid.UUID, proof: bool = False) -> bool:
         """The keyframes are saved and the next stage will reuse this pod: keep it. True only in one-pod mode, for a pod rented for the whole
-        span that the provider still has; the lease is touched so the watchdog sees it alive. False: the caller must release it."""
-        if not self.one_pod:
+        span that the provider still has; the lease is touched so the watchdog sees it alive. False: the caller must release it.
+        proof (observation F, 29 Nov 2026): the proof clip is saved and the owner is looking at it; the batch of the same stage reuses the pod
+        instead of renting and booting a second one. Any rental may be kept this way; it ends by itself after `hold_idle_minutes`."""
+        if not self.one_pod and not proof:
             return False
         with self._lock:
-            if video_id not in self._holds or video_id not in self._span:
+            if video_id not in self._holds or (not proof and video_id not in self._span):
                 return False
         try:
             state = self.gpu.heartbeat(video_id)

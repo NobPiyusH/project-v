@@ -74,7 +74,7 @@ class ControlActivities:
 
     def __init__(self, db: Any, planner: Any, *, researcher: Any, inspector: Any, creative: Any, research: Any, story: Any, music: Any, voice: Any,
                  shots: Any, stock: Any, animatic: Any, video: Any, footage: Any, assembly: Any, finish: Any, sharpen: Any,
-                 clip_progress: ClipProgress | None = None, moon: Any = None, interpolate: Any = None):
+                 clip_progress: ClipProgress | None = None, moon: Any = None, interpolate: Any = None, sky: Any = None):
         self.db, self.planner, self.researcher = db, planner, researcher
         self.inspector, self.creative = inspector, creative
         self.research_stage, self.story, self.music, self.voice = research, story, music, voice
@@ -83,6 +83,7 @@ class ControlActivities:
         self.clip_progress = clip_progress or ClipProgress()
         self.moon = moon
         self.interpolate = interpolate
+        self.sky = sky
 
     # ---- plan and placeholder stages
 
@@ -293,14 +294,19 @@ class ControlActivities:
         self.video.mark_clips(vid, [_id(j.shot_id) for j in request.jobs], "RENDERING", None)
         return out
 
-    def save_clips(self, video_id: str, request: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    def save_clips(self, video_id: str, request: dict[str, Any], result: dict[str, Any], keep_pod: bool = False) -> dict[str, Any]:
+        """keep_pod (the proof clip of DRAFT_GEN): the pod waits, up to the hold's idle limit, for the rest of the batch instead of a second
+        rental. Whatever else happens it is released here, exactly as without the flag."""
         req = from_json(ClipRequest, request)
         dropped: list[str] = []
+        kept = False
         try:
             saved = stage_result_json(self.video.save_clips(_id(video_id), req, from_json(ClipResult, result, dropped)))
+            if keep_pod and req.provider == "pod":
+                kept = bool(self.video.keep_gpu(_id(video_id)))
             return {**saved, "summary": saved["summary"] + _dropped_note(dropped)} if dropped else saved
         finally:
-            if req.provider == "pod":
+            if req.provider == "pod" and not kept:
                 self.video.release_gpu(_id(video_id), "clip batch saved")
 
     def mark_clips(self, video_id: str, shot_ids: list[str], status: str | None, error: str | None) -> None:
@@ -340,6 +346,14 @@ class ControlActivities:
 
     def save_moon_layer(self, video_id: str, request: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         return stage_result_json(self.moon.save(_id(video_id), request, result))
+
+    def sky_layer_request(self, video_id: str, kind: str, shot_ids: list[str] | None = None) -> dict[str, Any]:
+        if self.sky is None:
+            return {"skip": "Sky layer is not wired in this process."}
+        return self.sky.request(_id(video_id), kind, _ids(shot_ids))
+
+    def save_sky_layer(self, video_id: str, request: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+        return stage_result_json(self.sky.save(_id(video_id), request, result))
 
     def interpolate_request(self, video_id: str) -> dict[str, Any]:
         return self.interpolate.request(_id(video_id))
@@ -415,6 +429,14 @@ class ControlActivities:
                 refusal = budget.video_refusal(vid, Decimal(str(inr)), what)
         except Exception as e:  # noqa: BLE001 - the question to the owner must never fail because the budget could not be read
             log.warning("Could not read the budget of %s for the hold before %s: %s", video_id, stage, e)
+        blocked = self._gpu_limit(vid, stage, inr)
+        if blocked is not None:
+            # A limit the owner set would refuse the rental: say so now instead of asking him to approve a spend that cannot happen (B).
+            log.info("spend_hold video=%s stage=%s estimate_inr=%s blocked by a GPU limit", vid, stage, inr)
+            text = (f"Can't start {what}: {blocked} Nothing was spent. Approve to skip this stage for now, or Reject to check again "
+                    "(after the limit resets or you raise it).")
+            return {**out, "hold": True, "blocked": blocked, "estimateInr": inr, "provider": provider, "what": what, "text": text,
+                    "refusal": blocked}
         log.info("spend_hold video=%s stage=%s estimate_inr=%s refused=%s", vid, stage, inr, refusal is not None)
         cost = "about ₹%.0f" % inr if inr is not None else "cost not estimated"
         text = f"Waiting before it spends: {what} on {provider}, {cost}.{left}"
@@ -422,6 +444,20 @@ class ControlActivities:
             text += f" Over the cap: {refusal}"
         text += " Approve to run it, or Reject to skip it (nothing is spent)."
         return {**out, "hold": True, "estimateInr": inr, "provider": provider, "what": what, "text": text, "refusal": refusal}
+
+    def _gpu_limit(self, vid: uuid.UUID, stage: str, inr: float | None) -> str | None:
+        """When this stage runs on the rented GPU pod: the owner's GPU limit it would hit (plain words), else None."""
+        gpu = self.shots.video_gpu
+        if gpu is None or inr is None:
+            return None
+        on_pod = (stage == "KEYFRAMES" and gpu.keyframes()) or (stage == "DRAFT_GEN" and gpu.clips("draft"))             or (stage == "FINAL_GEN" and gpu.clips("final"))
+        if not on_pod:
+            return None
+        try:
+            return gpu.cap_refusal(float(inr) / float(self.shots.d.pricing.fx()))
+        except Exception as e:  # noqa: BLE001 - the rental checks every limit again
+            log.warning("Could not check the GPU limits of %s before %s: %s", vid, stage, e)
+            return None
 
     def _spend_estimate(self, vid: uuid.UUID, stage: str) -> tuple[float | None, str, str]:
         """(about how many rupees one run costs, the provider, plain words). Live prices where the stage has them, else pricing.holdEstimates.
@@ -546,6 +582,8 @@ def activity_functions(control: ControlActivities, producer: ProducerActivities)
     """Every public method as a Temporal activity: `control.<method>` and `producer.<method>`. Imported lazily (temporalio is a worker dependency)."""
     from temporalio import activity
 
+    from studio.workflow import no_retry
+
     out: list[Callable[..., Any]] = []
     for prefix, obj in (("control", control), ("producer", producer)):
         for name in dir(type(obj)):
@@ -557,7 +595,7 @@ def activity_functions(control: ControlActivities, producer: ProducerActivities)
 
             @functools.wraps(fn)
             def wrapper(*args: Any, __fn: Callable[..., Any] = fn) -> Any:
-                return __fn(*args)
+                return no_retry.call(__fn, *args)
 
             out.append(activity.defn(name=f"{prefix}.{name}")(wrapper))
     return out

@@ -239,6 +239,9 @@ class VideoStage(StageSupport):
         else:
             summary = (f"Ready to make {len(jobs)} {kind} clips on a rented GPU pod (live quote if available, else fallback estimate): about ₹{_hu(inr, 0)} "
                        f"(${fixed(float(inr) / fx, 2)}) and {fixed(math.ceil(sec / 60), 0)} min, inside the daily GPU cap.")
+            blocked = gpu.cap_refusal(float(inr) / fx) if hasattr(gpu, "cap_refusal") else None
+            if blocked is not None:  # said before the owner is asked (observation B); the rental would be refused
+                summary = f"Can't make {len(jobs)} {kind} clips on a rented GPU pod now: {blocked} Nothing was spent."
         if drawn > 0:
             summary += f" Plus {drawn} diagram shot{'' if drawn == 1 else 's'} drawn on the laptop (free)."
         return ClipEstimate(kind, len(jobs) + drawn, sec, inr, float(inr) / fx, math.ceil(sec / 60), bool(jobs) and inr > self.auto_approve_inr,
@@ -268,6 +271,10 @@ class VideoStage(StageSupport):
         a redo of single shots starts each from its own keyframe (no chain to break)."""
         cams = [j for j in jobs if j.camera]
         return bool(cams) and only is None and [j.shot_number for j in jobs] == list(range(1, len(jobs) + 1))
+
+    def keep_gpu(self, video_id: uuid.UUID) -> bool:
+        """The proof clip is saved: keep the pod while the owner looks at it, for the rest of the batch. False = the caller releases it."""
+        return self.video_gpu is not None and self.video_gpu.keep(video_id, proof=True)
 
     def release_gpu(self, video_id: uuid.UUID, why: str) -> None:
         """The batch is saved: let go of the pod (the rental is booked on this Video's ledger when it ends)."""

@@ -102,6 +102,10 @@ class DreamGpu:
     def report_boot(self, dream_id: uuid.UUID, timing: dict[str, Any]) -> None:
         self.broker.report_boot(dream_id, timing)
 
+    def cap_refusal(self, estimate_usd: float) -> str | None:
+        """A limit the owner set that a GPU step of about estimate_usd would hit, in plain words (None = it fits, or the broker is off)."""
+        return self.broker.cap_refusal(estimate_usd) if self._enabled else None
+
     def today(self) -> dict[str, Any]:
         return self.broker.today()
 

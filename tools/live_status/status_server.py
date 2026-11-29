@@ -219,6 +219,24 @@ def _log_lines(limit=60):
     return rows[:limit]
 
 
+def _power():
+    """{"on_battery": bool|None, "percent": int|None}: the laptop may sleep on battery and end a GPU batch (observation A)."""
+    try:
+        import ctypes
+
+        class _Status(ctypes.Structure):
+            _fields_ = [("ac", ctypes.c_byte), ("flag", ctypes.c_byte), ("percent", ctypes.c_byte), ("saver", ctypes.c_byte),
+                        ("life", ctypes.c_ulong), ("full", ctypes.c_ulong)]
+
+        st = _Status()
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            return {"on_battery": None, "percent": None}
+        pct = st.percent & 0xFF
+        return {"on_battery": {0: True, 1: False}.get(st.ac & 0xFF), "percent": None if pct == 255 else pct}
+    except Exception:  # noqa: BLE001 - not Windows, or the call failed: unknown
+        return {"on_battery": None, "percent": None}
+
+
 def problems():
     if time.time() - _cache["t"] < 8 and _cache["v"]:
         return _cache["v"]
@@ -230,6 +248,7 @@ def problems():
         "time": time.strftime("%H:%M:%S"),
         "api_up": api,
         "processes": _processes(),
+        "power": _power(),
         "attention": _sql_json(
             "select v.title, v.id::text as video, r.stage, r.status, left(coalesce(r.held_reason, r.summary, ''), 220) as why, "
             "to_char(coalesce(r.finished_at, r.started_at) at time zone 'Asia/Kolkata', 'DD Mon HH24:MI') as at "
@@ -287,6 +306,7 @@ async function probs(){try{const p=await (await fetch('/api/problems')).json();
 document.getElementById('pt').textContent='Checked '+p.time+' - refreshes every 10 s';
 let pr='<div class=card><div class=k>Studio API (port 8080)</div><div class=v style="color:'+(p.api_up?'var(--ok)':'var(--bad)')+'">'+(p.api_up?'up':'DOWN')+'</div></div>';
 for(const [k,ok] of Object.entries(p.processes)){pr+='<div class=card><div class=k>'+esc(k)+'</div><div class=v style="color:'+(ok?'var(--ok)':'var(--bad)')+'">'+(ok?'running':'NOT running')+'</div></div>'}
+const pw=p.power||{};if(pw.on_battery){pr+='<div class=card style="outline:2px solid var(--bad)"><div class=k>Laptop power</div><div class=v style="color:var(--bad)">On battery'+(pw.percent!=null?' ('+pw.percent+'%)':'')+'</div><div style="color:var(--mut);font-size:13px">The laptop may sleep and end a GPU batch. Plug it in.</div></div>'}
 document.getElementById('procs').innerHTML=pr;
 const col={FAILED:'var(--bad)',INSPECTION_FAILED:'var(--bad)',REJECTED:'var(--warn)',WAITING_APPROVAL:'var(--acc)'};
 document.getElementById('att').innerHTML=p.attention.length?p.attention.map(a=>'<div class=pod><span><span class=dot style="background:'+(col[a.status]||'var(--mut)')+'"></span><b>'+esc(a.title||a.video)+'</b> - '+esc(a.stage)+' - '+esc(a.status)+'<br><span style="color:var(--mut);font-size:13px">'+esc(a.why)+'</span></span><span style="color:var(--mut);white-space:nowrap">'+esc(a.at)+'</span></div>').join(''):'<div style="color:var(--ok);padding-top:8px">Nothing failed or waiting.</div>';

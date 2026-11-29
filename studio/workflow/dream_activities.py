@@ -134,6 +134,8 @@ def activity_functions(dream: DreamActivities, producer: DreamProducerActivities
     dependency)."""
     from temporalio import activity
 
+    from studio.workflow import no_retry
+
     out: list[Callable[..., Any]] = []
     for prefix, obj in (("dream", dream), ("dreamProducer", producer)):
         for name in dir(type(obj)):
@@ -145,7 +147,7 @@ def activity_functions(dream: DreamActivities, producer: DreamProducerActivities
 
             @functools.wraps(fn)
             def wrapper(*args: Any, __fn: Callable[..., Any] = fn) -> Any:
-                return __fn(*args)
+                return no_retry.call(__fn, *args)
 
             out.append(activity.defn(name=f"{prefix}.{name}")(wrapper))
     return out

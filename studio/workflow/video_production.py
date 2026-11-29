@@ -38,6 +38,7 @@ PER_SHOT = {"KEYFRAMES", "DRAFT_GEN", "FINAL_GEN"}
 # Stages that can spend money (same keys as studio.api.plan_preview.HOLDABLE, a test keeps them equal). Before such a stage runs, the activity
 # `control.hold_check` says whether it must wait for the owner (Manual mode, or the video's approve_paid_first).
 HOLDABLE = {"SHOT_PLAN", "MUSIC", "NARRATION", "KEYFRAMES", "DRAFT_GEN", "FINAL_GEN", "CRITIC", "UPSCALE", "TAKE_SELECTION", "AUDIO", "PACKAGING"}
+PROOF_POD_HOLD = "2026-11-29-proof-pod-hold"  # observation F: the proof clip's pod is kept for the batch (one rental, one boot)
 # These two already ask for the spend themselves (clip estimate / smoothing estimate); the hold only makes that ask mandatory.
 ASKS_ITSELF = {"DRAFT_GEN", "FINAL_GEN", "UPSCALE"}
 
@@ -67,6 +68,10 @@ GATE_MEDIA = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minu
 # Moon layer composite: free local ffmpeg; a missing picture is not retried (it would only fail again), the owner decides.
 MOON_MEDIA = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minutes=30), schedule_to_close_timeout=timedelta(hours=24),
                   retry_policy=_retry(15, None, 2, ["MoonLayerInputMissing"]))
+# Sky / object layer (end of DRAFT_GEN and FINAL_GEN): free, on the laptop CPU, a few minutes per shot; a missing plate is not retried.
+SKY_MEDIA = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(minutes=90), schedule_to_close_timeout=timedelta(hours=24),
+                 heartbeat_timeout=timedelta(minutes=5), retry_policy=_retry(15, None, 2, ["SkyLayerInputMissing"]))
+SKY_LAYER = "2026-11-29-sky-layer"
 # Local RIFE interpolation: free, on the laptop GPU; a failure is not retried by Temporal (it would only take as long again), the owner decides.
 INTERPOLATE_MEDIA = dict(task_queue=queues.MEDIA, start_to_close_timeout=timedelta(hours=3), schedule_to_close_timeout=timedelta(hours=24),
                          retry_policy=_retry(15, None, 1))
@@ -406,6 +411,13 @@ class VideoProductionWorkflow:
         smoothing stages ask for themselves; for them this only makes their own ask mandatory."""
         self.force_ask.discard(stage)
         gate = await _ctl("hold_check", video_id, stage, self._mode(stage) == "MANUAL")
+        while gate.get("blocked"):
+            # A GPU limit the owner set would refuse the rental (observation B): no spend question, only skip or check again.
+            d = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", gate["text"], gate["text"], None, notes, False,
+                                        before_run={"text": gate["text"], "inr": gate["estimateInr"]})
+            if d is None or d.approve:
+                return False
+            gate = await _ctl("hold_check", video_id, stage, self._mode(stage) == "MANUAL")
         if not gate["hold"]:
             return True
         if stage in ASKS_ITSELF:
@@ -422,10 +434,12 @@ class VideoProductionWorkflow:
 
     async def _await_owner(self, video_id: str, stage: str, attempt: int, status: str, view_summary: str | None, summary: str | None,
                            artifact_json: str | None, notes: str | None, auto_releases: bool,
-                           hold: tuple[str, bool, bool, float | None] | None = None, before_run: dict[str, Any] | None = None) -> Any:
+                           hold: tuple[str, bool, bool, float | None] | None = None, before_run: dict[str, Any] | None = None,
+                           keep_pod: bool = False) -> Any:
         """Records the stage as waiting and blocks until the owner approves/rejects (or, when auto_releases, until the stage is switched to AUTO,
         which returns None)."""
-        await self._release_pod(video_id, f"{stage} waits for the owner ({status}): never keep a pod across a human wait")
+        if not keep_pod:  # keep_pod: the proof-clip waits; the pod's own hold timer ends it if the owner takes longer than its idle limit
+            await self._release_pod(video_id, f"{stage} waits for the owner ({status}): never keep a pod across a human wait")
         # hold = (why it waits, Resume offered, a stored result exists, estimated cost of the redo in INR): shown by the dashboard.
         extra = None if hold is None else {"heldReason": hold[0], "canResume": hold[1], "hasStoredResult": hold[2], "redoEstimateInr": hold[3]}
         if before_run is not None:
@@ -594,6 +608,8 @@ class VideoProductionWorkflow:
                 only = proof["remaining"]
         estimate = await _ctl("clip_estimate", video_id, kind, only)
         if estimate["clips"] == 0:
+            if proof is not None and workflow.patched(PROOF_POD_HOLD):
+                await self._release_proof_pod(video_id, "no drafts left after the proof")
             self.skip_stage = True
             return _result(estimate["summary"])
         if proof is not None or (
@@ -602,15 +618,34 @@ class VideoProductionWorkflow:
         ):
             self.force_ask.discard(stage)
             ask = await self._with_spend_advice(video_id, stage, estimate["summary"], estimate["inr"])
+            proof_hold = proof is not None and workflow.patched(PROOF_POD_HOLD)
             d = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask,
-                                        f"{ask} Approve to start, or Reject to skip this stage (nothing is spent).", None, notes, False)
+                                        f"{ask} Approve to start, or Reject to skip this stage (nothing is spent).", None, notes, False,
+                                        keep_pod=proof_hold)
             if not d.approve:
+                if proof_hold:
+                    await self._release_proof_pod(video_id, "the owner declined the draft batch after the proof")
                 self.skip_stage = True
                 return _result(f"Skipped: the owner didn't approve the GPU spend ({estimate['summary']})")
             await _ctl("record_stage", video_id, stage, attempt, self._mode(stage), "RUNNING", None, None, notes)
             self.views[stage] = self._view(stage, self._mode(stage), "RUNNING", attempt, None)
         request = await _agents("clip_request", video_id, kind, only)
-        return await self._save(stage, "save_clips", video_id, request, await _media("generate_clips", request, CLIP_MEDIA))
+        result = await self._save(stage, "save_clips", video_id, request, await _media("generate_clips", request, CLIP_MEDIA))
+        return await self._sky_layer(video_id, kind, only, result)
+
+    async def _sky_layer(self, video_id: str, kind: str, only: list[str] | None, result: dict[str, Any]) -> dict[str, Any]:
+        """Shots whose plan beat names a skyPlate get it laid over their new clip (studio/production/sky_stage.py). Free. A failure keeps the
+        clips as they are and says so: it never costs the owner a re-render."""
+        if not workflow.patched(SKY_LAYER):
+            return result
+        req = await _ctl("sky_layer_request", video_id, kind, only)
+        if req.get("skip"):
+            return result
+        try:
+            saved = await _ctl("save_sky_layer", video_id, req, await _media("sky_layer_composite", req, SKY_MEDIA))
+        except (ActivityError, ApplicationError) as failure:
+            return {**result, "summary": f"{result['summary']} Sky layer failed ({root_message(failure)}); the clips are kept without it."}
+        return {**result, "summary": f"{result['summary']} {saved['summary']}"}
 
     async def _run_draft_proof(self, video_id: str, stage: str, attempt: int, notes: str | None, proof: dict[str, Any]) -> bool:
         label = f"Proof shot #{proof['number']}"
@@ -630,16 +665,30 @@ class VideoProductionWorkflow:
             request = await _agents("clip_request", video_id, "draft", ids)
             result = await _media("generate_clips", request, CLIP_MEDIA)
             saved_media = self.proof_media = (proof["id"], request, result)
+        hold = workflow.patched(PROOF_POD_HOLD)  # the proof's pod waits for the batch instead of a second rental and boot
         if not proof["hasDraft"] and saved_media is not None:
             _, request, result = saved_media
-            await _ctl("save_clips", video_id, request, result)
+            if hold:
+                await _ctl("save_clips", video_id, request, result, True)
+            else:
+                await _ctl("save_clips", video_id, request, result)
             self.proof_media = None
             current = await _ctl("draft_proof", video_id)
             if not current or current["id"] != proof["id"] or not current["hasDraft"]:
                 raise ApplicationError(f"{label} did not produce a playable draft.")
         ask = f"{label} is ready in Shots. Play the draft. Approve to review the batch estimate, or reject to stop here."
-        decision = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask, ask, None, notes, False)
+        decision = await self._await_owner(video_id, stage, attempt, "WAITING_APPROVAL", ask, ask, None, notes, False, keep_pod=hold)
+        if hold and not decision.approve:
+            await self._release_proof_pod(video_id, "stopped at the proof checkpoint")
         return decision.approve
+
+    async def _release_proof_pod(self, video_id: str, why: str) -> None:
+        """Ends the pod kept after the proof clip (in any mode, not only one-pod). Never fails the video: the hold timer, the lease and the
+        watchdog still end it."""
+        try:
+            await _ctl("release_held_pod", video_id, why)
+        except Exception as e:  # noqa: BLE001
+            workflow.logger.warning("Could not release the proof's pod (%s); its hold timer and the watchdog will", e)
 
     async def _run_smooth(self, video_id: str, stage: str, attempt: int, notes: str | None) -> dict[str, Any]:
         """Upscale stage (GPU finishing): smooth motion (RIFE, L4), then sharpness (SeedVR2, H100). Both are estimated first and shown as one

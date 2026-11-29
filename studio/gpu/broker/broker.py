@@ -578,6 +578,11 @@ class GpuBroker:
             return 0.0
         return max(0.0, int((self._clock() - r.created_at).total_seconds()) / 3600.0) * r.instance.hourly_usd
 
+    def cap_refusal(self, estimate_usd: float) -> str | None:
+        """Would a GPU step of about estimate_usd be refused by a limit the owner set (monthly per provider, monthly for all GPUs, daily)?
+        Plain words, or None. Read-only: asked before the owner is asked to approve the spend."""
+        return self._wallet.cap_refusal(estimate_usd, self.running_usd(), self._shared is not None)
+
     def today(self) -> dict[str, Any]:
         """Today's GPU spend (UTC) vs the daily cap, for the dashboard: booked + the running pod so far."""
         booked, running = self._wallet.spent_today_usd(), self.running_usd()

@@ -256,3 +256,27 @@ def test_the_new_activities_exist():
 
     names = activity_names()
     assert {"control.one_pod_enabled", "control.touch_held_pod", "control.release_held_pod"} <= set(names)
+
+
+def test_the_proof_clip_keeps_its_pod_for_the_batch_even_without_one_pod_mode():
+    door = FakeBrokerDoor()
+    vg = VideoGpu(door, "broker", "omni", "broker", 5, one_pod=False, hold_idle_minutes=5)
+    assert vg.keep(V) is False, "outside one-pod mode only the proof may keep a pod"
+    vg.session(V, 100.0)  # the proof clip's rental
+    assert vg.keep(V, proof=True) is True
+    vg.session(V, 300.0)  # the batch of the same stage joins it
+    assert door.pods_rented == 1 and door.releases == []
+    vg.release(V, "clip batch saved")
+    assert not door.open
+
+
+def test_a_proof_hold_ends_by_itself_when_the_owner_does_not_answer_in_time():
+    door = FakeBrokerDoor()
+    vg = VideoGpu(door, "broker", "omni", "broker", 5, one_pod=False, hold_idle_minutes=5)
+    vg.session(V, 100.0)
+    vg.keep(V, proof=True)
+    now = datetime.now(UTC)
+    vg.release_stale_holds(now + timedelta(minutes=4))
+    assert door.open
+    vg.release_stale_holds(now + timedelta(minutes=6))
+    assert not door.open and door.releases

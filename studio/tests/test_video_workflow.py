@@ -90,6 +90,7 @@ class FakeControl:
         self.save_clips_failures = 0  # the next N save_clips calls crash after the media job succeeded
         self.saved_clips = 0
         self.proof_enabled = False
+        self.sky = False
         self.proof_saved = False
         self.holds = []
         self.approve_paid_first = False  # the video's flag
@@ -253,7 +254,7 @@ class FakeControl:
         self.pod.acquire("clips")
         return {"videoId": video_id, "jobs": [], "provider": "wan"}
 
-    def save_clips(self, video_id, request, result):
+    def save_clips(self, video_id, request, result, keep_pod=False):
         with self.lock:
             self.saved_clips += 1
             crash = self.save_clips_failures > 0
@@ -261,7 +262,10 @@ class FakeControl:
         if crash:
             raise ApplicationError("save crashed: missing field", type="Test", non_retryable=True)
         self.proof_saved = True
-        self.pod.release("clips saved")
+        if keep_pod:
+            self.pod.keep()
+        else:
+            self.pod.release("clips saved")
         return ok("clips saved")
 
     def mark_clips(self, video_id, shot_ids, status, error):
@@ -298,6 +302,15 @@ class FakeControl:
     def save_moon_layer(self, video_id, request, result):
         self.ev(f"MOON:{result['videoUri']}")
         return ok("moon saved")
+
+    def sky_layer_request(self, video_id, kind, shot_ids=None):
+        if not self.sky:
+            return {"skip": "No sky plates in this plan."}
+        return {"videoId": video_id, "kind": kind, "jobs": [{"shotId": "shot-1", "platePath": "E:/project-data/p.png", "kind": kind}]}
+
+    def save_sky_layer(self, video_id, request, result):
+        self.ev(f"SKY:{request['kind']}:{len(result['results'])}")
+        return ok("Sky layer: plate laid over shot #1.")
 
     def interpolate_request(self, video_id):
         return {"videoId": video_id, "sourceUri": "s3://b/master.mp4", "factor": 2} if self.interpolate else {"skip": "Interpolation is off."}
@@ -374,6 +387,8 @@ class FakeMedia:
         self.interp_calls = 0
         self.clip_jobs = 0  # generate_clips runs: each one is a pod's work
         self.paid_calls = []  # every paid media call (music, voice, keyframes, clips): none before the owner approved
+        self.sky_fails = 0
+        self.sky_calls = 0
 
     def defs(self):
         m = self
@@ -426,6 +441,13 @@ class FakeMedia:
             if m.interp_skip:
                 return {"skip": "Interpolation skipped: the RIFE program was not found."}
             return {"videoUri": "s3://b/interpolated.mp4", "durationSec": 10.0, "width": 720, "height": 1280, "fpsIn": 24.0, "fpsOut": 48.0}
+        def sky(req):
+            m.sky_calls += 1
+            if m.sky_fails > 0:
+                m.sky_fails -= 1
+                raise ApplicationError("The sky plate of shot #1 was not found", type="SkyLayerInputMissing", non_retryable=True)
+            return {"results": [{"shotId": j["shotId"]} for j in req["jobs"]]}
+
         def music(req):
             m.paid_calls.append("music")
             return {"uri": "s3://b/m.wav"}
@@ -453,6 +475,7 @@ class FakeMedia:
             mk("quality_gate_check", gate),
             mk("moon_layer_composite", moon),
             mk("interpolate_master", interp),
+            mk("sky_layer_composite", sky),
             mk("assemble_video", lambda r: {"masterUri": "s3://b/master.mp4"}),
             mk("search_footage", lambda r: {"results": [{"shotId": q["shotId"], "query": q["query"]} for q in r["queries"]]}),
             mk("fetch_footage", lambda r: {"uri": "s3://b/f.mp4"}),
@@ -722,6 +745,10 @@ def test_draft_proof_requires_owner_review_and_excludes_the_proof_from_the_batch
             await w.signal("approve", args=["DRAFT_GEN", None])
         await w.result()
         assert h.c.clip_requests == (["draft:[shot-1]", "draft:[shot-2]"] if accept_proof else ["draft:[shot-1]"])
+        # one rental for the proof and the batch: the proof's pod is kept while the owner looks, and let go if he stops there
+        assert h.c.pod.count("ACQUIRE") == 1 and "KEEP" in h.c.pod.log
+        if not accept_proof:
+            assert h.c.pod.log[-1] == "RELEASE:stopped at the proof checkpoint"
 
     run_case(case)
 
@@ -1174,5 +1201,19 @@ def test_resume_is_not_offered_when_the_media_job_itself_failed():
         assert (await w.query("status"))["phase"] == "WAITING"
         await w.signal("approve", args=["KEYFRAMES", None])
         await w.result()
+
+    run_case(case)
+
+
+@pytest.mark.parametrize("fails", [0, 1])
+def test_sky_plates_are_laid_after_the_clips_and_a_failure_keeps_the_clips(fails):
+    async def case(h):
+        h.c.sky = True
+        h.m.sky_fails = fails
+        w = await h.start(f"sky-{fails}", only=["DRAFT_GEN"])
+        await w.result()
+        assert h.m.sky_calls == 1, "a missing plate is not retried and never re-renders the clips"
+        assert ("SKY:draft:1" in h.c.events) == (fails == 0)
+        assert h.m.clip_jobs == 1 and "DRAFT_GEN:1:FAILED" not in h.c.events
 
     run_case(case)

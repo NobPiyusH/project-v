@@ -192,7 +192,7 @@ def test_wallet_cap_blocks_and_zero_cap_means_blocked(e):
     e.spent["runpod"], e.caps["jarvislabs"] = 4.9, 0.0  # $0.10 left, a rental needs $0.50
     with pytest.raises(NoGpuAvailableError) as ex:
         e.acquire(e.broker())
-    assert "wallet" in str(ex.value) and "blocked" in str(ex.value)
+    assert "This month's RunPod limit" in str(ex.value) and "blocked" in str(ex.value)
     assert not (e.runpod.created or e.jarvis.created or e.modal.created)
     assert len(e.records.decisions) == 1 and e.records.decisions[0].startswith("None|")
 
@@ -410,7 +410,7 @@ def test_daily_cap_refuses_a_rental_past_it_with_a_clear_message(e):
     with pytest.raises(NoGpuAvailableError) as ex:
         e.acquire(b)
     msg = str(ex.value)
-    assert msg.startswith("Daily GPU cap reached") and "$3.20 spent today (UTC) of the $3.50 cap" in msg and "waits for you" in msg
+    assert msg.startswith("Daily GPU cap reached") and "Today's GPU limit ($3.50, set by you) is nearly used up: $3.20 spent" in msg and "waits for you" in msg
     assert not (e.runpod.created or e.jarvis.created) and len(e.records.decisions) == 1, "the refusal is a routing decision too (rule 6)"
 
 
@@ -440,7 +440,7 @@ def test_the_daily_cap_uses_this_shorts_own_estimate_and_still_refuses_when_it_d
     b = e.broker(daily=3.50, spent_today=3.08, dry_run=False)
     with pytest.raises(NoGpuAvailableError):
         e.acquire(b)  # the fixed 1 h fallback ($0.69) does not fit
-    with pytest.raises(NoGpuAvailableError, match=r"this rental needs about \$0\.48"):
+    with pytest.raises(NoGpuAvailableError, match=r"this step needs about \$0\.48"):
         e.acquire(b, pick=AUTO, expected_hours=0.70)
     assert not e.runpod.created
     assert e.acquire(b, pick=AUTO, expected_hours=0.39).instance.provider == "runpod"  # 1 SVI scene, 4 clips: about $0.27

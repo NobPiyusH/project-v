@@ -110,10 +110,29 @@ def test_wallet_rules():
     spent = {"runpod": 4.9, "vast": 0.0}
     w = GpuWallet(cfg, lambda p: spent[p], lambda: 3.2)
     assert w.refusal("modal", 0.1).startswith("blocked: no monthly cap set")
-    assert w.refusal("runpod", 0.5).startswith("wallet: $0.10 left of the $5.00 cap")
-    assert w.refusal("vast", 0.5).startswith("daily GPU cap: $3.20 spent today (UTC) of the $3.50 cap")
+    assert w.refusal("runpod", 0.5).startswith("This month's RunPod limit ($5.00, set by you) is nearly used up: $4.90 spent, $0.10 left")
+    assert w.refusal("vast", 0.5).startswith("Today's GPU limit ($3.50, set by you) is nearly used up: $3.20 spent")
     assert w.remaining_usd("vast") == pytest.approx(3.1), "the total cap (8.0 - 4.9) is tighter than the provider's own"
     assert GpuWallet(cfg, lambda p: 0.0).refusal("vast", 0.5) is None
+
+
+def test_cap_refusal_is_checked_before_asking_and_says_it_in_plain_words():
+    from datetime import UTC, datetime
+
+    cfg = BrokerConfig(["runpod", "vast"], {"runpod": 15.0, "vast": 0.0}, 20.0, ["x"], 24, 48, 80, 1.0, 8000, 3.5)
+    spent = {"runpod": 14.8, "vast": 0.0}
+    w = GpuWallet(cfg, lambda p: spent[p], lambda: 0.4, clock=lambda: datetime(2026, 11, 29, tzinfo=UTC))
+    assert w.cap_refusal(0.5) == ("This month's RunPod limit ($15.00, set by you) is nearly used up: $14.80 spent, $0.20 left, and this "
+                                  "step needs about $0.50; resets 1 Dec.")
+    spent["runpod"] = 15.0
+    assert w.cap_refusal(0.5) == "This month's RunPod limit ($15.00, set by you) is used up: $15.00 spent; resets 1 Dec."
+    assert w.cap_refusal(0.5, pod_on=True) is None, "a pod already on is not a new rental: only today's limit counts"
+    spent["runpod"] = 1.0
+    assert w.cap_refusal(0.5) is None
+    assert w.cap_refusal(3.2).startswith("Today's GPU limit ($3.50, set by you) is nearly used up")
+    no_daily = BrokerConfig(["runpod"], {"runpod": 15.0}, 0, ["x"], 24, 48, 80, 1.0, 8000, 0)
+    dec = GpuWallet(no_daily, lambda p: 0.0, clock=lambda: datetime(2026, 12, 3, tzinfo=UTC))
+    assert dec.cap_refusal(99.0).endswith("resets 1 Jan.")
 
 
 def test_wallet_reads_this_months_and_todays_spend_from_the_ledger(scratch_db):
