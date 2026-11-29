@@ -70,6 +70,16 @@ class PgPodLeases:
         return [OpenLease(r["pod_id"], r["provider"], r["name"], r["dream_short_id"], float(r["hourly_usd"]), r["gpu"], r["created_at"])
                 for r in rows]
 
+    def unreleased(self, provider: str) -> list[dict[str, Any]]:
+        """Every lease of this provider that is still open (any purpose): the watchdog closes those whose pod no longer exists."""
+        return self._db.rows(
+            """
+            SELECT pod_id, name, purpose, dream_short_id AS owner_id, COALESCE(hourly_usd, 0) AS hourly_usd, created_at, heartbeat_at
+            FROM gpu_pod_lease WHERE released_at IS NULL AND provider = %(p)s ORDER BY created_at
+            """,
+            {"p": provider},
+        )
+
     def attach(self, pod_id: str, dream_short_id: uuid.UUID) -> None:
         self._db.execute(
             "INSERT INTO gpu_pod_user (pod_id, dream_short_id) VALUES (%(p)s, %(d)s) ON CONFLICT DO NOTHING",

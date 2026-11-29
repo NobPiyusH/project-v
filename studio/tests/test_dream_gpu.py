@@ -50,6 +50,8 @@ class NoEvents:
     def terminated(self, *a): pass
     def last_orphan_booking(self, pod_id): return None
     def orphan_billed(self, *a): pass
+    def left_to_broker(self, *a): pass
+    def has_cost_entry(self, pod_id): return False
 
 
 @pytest.fixture

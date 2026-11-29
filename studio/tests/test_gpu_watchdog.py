@@ -26,6 +26,7 @@ class FakeRunPod:
         self.deleted: list[str] = []
         self.auth: list[str] = []
         self.raise_connect = False
+        self.delete_status = 204
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.raise_connect:
@@ -33,7 +34,7 @@ class FakeRunPod:
         self.auth.append(request.headers.get("authorization"))
         if request.method == "DELETE":
             self.deleted.append(request.url.path.rsplit("/", 1)[1])
-            return httpx.Response(204)
+            return httpx.Response(self.delete_status)
         if self.list_status != 200:
             return httpx.Response(self.list_status, json={"error": "down"})
         return httpx.Response(200, json=self.pods_json)
@@ -63,6 +64,10 @@ class FakeLeases:
     def find(self, pod_id):
         return Lease(pod_id, "x", self.beats[pod_id], self.released.get(pod_id)) if pod_id in self.beats else None
 
+    def unreleased(self, provider):
+        return [{"pod_id": k, "name": k, "owner_id": None, "hourly_usd": 0.5, "created_at": v, "heartbeat_at": v}
+                for k, v in self.beats.items() if k not in self.released]
+
 
 class FakeEvents:
     def __init__(self):
@@ -78,6 +83,12 @@ class FakeEvents:
     def orphan_billed(self, provider, p, reason, hours, usd):
         self.booked.append(f"orphan|{hours}")
         self.last = NOW
+
+    def left_to_broker(self, provider, p, reason, hours, usd):
+        self.evidence.append(f"{p.id}|{reason}|broker")
+
+    def has_cost_entry(self, pod_id):
+        return any(pod_id in e for e in self.evidence if not e.endswith("|broker"))
 
 
 def limits(dry_run=False, prefix="projectv-", max_pods=2, max_usd=2.0):
@@ -127,6 +138,44 @@ def test_terminates_a_starting_pod_at_the_video_budget_deadline(env, monkeypatch
     assert seen == [(owner, 0.89, 1920)]
     assert fake.deleted == ["proof"]
     assert report.actions[0].reason == "video budget deadline reached"
+    # the broker rented it: the watchdog leaves the booking (and the lease) to the broker, so the rental is booked once
+    assert events.booked == [] and events.evidence == ["proof|video budget deadline reached|broker"]
+    assert "proof" not in leases.released
+
+
+def test_terminate_404_means_already_gone(env):
+    fake, leases, events, wd = env
+    fake.pods(pod("old1", "projectv-wan-1", 130, 0.9))
+    leases.open("runpod", "old1", "projectv-wan-1", "wan")
+    fake.delete_status = 404
+    r = wd().sweep()
+    assert r.actions[0].done and r.actions[0].error is None and "old1" in leases.released
+
+
+def test_closes_a_lease_whose_pod_no_longer_exists(env):
+    fake, leases, _, wd = env
+    leases.open("runpod", "gone", "projectv-salad-1", "x")
+    leases.beats["gone"] = NOW - timedelta(days=2)
+    leases.open("runpod", "fresh", "projectv-new", "x")  # just created: may not be listed yet
+    wd().sweep()
+    assert "gone" in leases.released and "fresh" not in leases.released and not fake.deleted
+
+
+def test_a_dead_broker_lease_waits_for_the_broker_then_is_booked_once(env, monkeypatch):
+    fake, leases, events, wd = env
+    from uuid import uuid4
+
+    rows = [{"pod_id": "b1", "name": "projectv-runpod-x", "owner_id": uuid4(), "hourly_usd": 0.6,
+             "created_at": NOW - timedelta(minutes=200), "heartbeat_at": NOW - timedelta(minutes=140)}]
+    monkeypatch.setattr(leases, "unreleased", lambda provider: rows)
+    w = wd()
+    w.sweep()
+    assert events.booked == ["kill|1.0"] and "b1" in leases.released
+    rows[0]["heartbeat_at"] = NOW - timedelta(minutes=30)  # a broker lease beating recently is left to the broker
+    leases.released.clear()
+    events.booked.clear()
+    w.sweep()
+    assert events.booked == [] and "b1" not in leases.released
 
 
 

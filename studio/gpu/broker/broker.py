@@ -713,13 +713,23 @@ class GpuBroker:
         gone = self._safe_terminate(p, r.instance.id)
         hours = max(0.0, int((end - r.created_at).total_seconds()) / 3600.0)
         try:
-            self._book_rental(r, hours, weights, why)
+            if self._already_booked(r.instance.id):  # one cost entry per rental, whoever ended it
+                log.info("GPU broker: rental %s already has a cost entry; not booking it again", r.instance.id)
+            else:
+                self._book_rental(r, hours, weights, why)
             self._leases.release(r.instance.id)
         except Exception as e:  # noqa: BLE001
             log.warning("GPU broker: rental %s ended but its ledger row failed: %s", r.instance.id, e)
         if not gone:
             log.warning("GPU broker: could not terminate %s; lease released, the watchdog will", r.instance.id)
         return gone
+
+    def _already_booked(self, pod_id: str) -> bool:
+        try:
+            return bool(self._events.has_cost_entry(pod_id))
+        except Exception as e:  # noqa: BLE001 - unknown: book it (a missing row is worse than a rare duplicate, which the owner can see)
+            log.warning("GPU broker: could not check the ledger for %s (%s); booking it", pod_id, e)
+            return False
 
     def _book_rental(self, r: Rental, hours: float, weights: dict[uuid.UUID, int], why: str) -> None:
         note = f"GPU rental {r.instance.id} ({r.instance.gpu}) ended: {why}"

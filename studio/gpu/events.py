@@ -29,6 +29,15 @@ class PodEvents(Protocol):
         """A dry-run sweep found a studio pod that should be gone but is still billing: book what it has cost since last time."""
         ...
 
+    def left_to_broker(self, provider: str, pod: Pod, reason: str, hours: float, estimated_usd: float) -> None:
+        """The watchdog terminated a pod the broker rented (its lease has an owner): evidence row only. The broker books the rental when
+        it lets go of it (it knows the video and the shares), so the rental gets ONE cost entry, not two."""
+        ...
+
+    def has_cost_entry(self, pod_id: str) -> bool:
+        """True when a cost entry already names this pod (the broker's rental row or a watchdog kill row)."""
+        ...
+
 
 class PgPodEvents:
     def __init__(self, db: Db, ledger: CostLedger, pricing: Pricing):
@@ -50,6 +59,22 @@ class PgPodEvents:
         note = (f"GPU watchdog terminated pod {pod.id} ({pod.name}): {reason}; "
                 f"${fixed(pod.cost_per_hr_usd, 4)}/h live rate")
         self._book("terminated", note, provider, pod, reason, hours, estimated_usd)
+
+    def left_to_broker(self, provider, pod, reason, hours, estimated_usd) -> None:
+        data = {"hours": hours, "estimatedUsd": estimated_usd, "costPerHrUsd": pod.cost_per_hr_usd, "status": pod.status, "bookedBy": "broker"}
+        self._db.execute(
+            """
+            INSERT INTO gpu_pod_event (provider, pod_id, name, kind, reason, data)
+            VALUES (%(p)s, %(id)s, %(n)s, 'terminated', %(r)s, CAST(%(d)s AS jsonb))
+            """,
+            {"p": provider, "id": pod.id, "n": pod.name, "r": reason, "d": json.dumps(data)},
+        )
+
+    def has_cost_entry(self, pod_id: str) -> bool:
+        if not pod_id:
+            return False
+        rows = self._db.rows("SELECT count(*) AS n FROM cost_entry WHERE note LIKE %(like)s", {"like": f"%{pod_id}%"})
+        return bool(rows and rows[0]["n"] > 0)
 
     def last_orphan_booking(self, pod_id: str) -> datetime | None:
         rows = self._db.rows("SELECT max(created_at) AS t FROM gpu_pod_event WHERE pod_id = %(id)s AND kind = 'orphan_billed'", {"id": pod_id})

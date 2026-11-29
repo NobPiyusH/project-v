@@ -111,6 +111,8 @@ class NoEvents:
     def terminated(self, *a): pass
     def last_orphan_booking(self, pod_id): return None
     def orphan_billed(self, *a): pass
+    def left_to_broker(self, *a): pass
+    def has_cost_entry(self, pod_id): return False
 
 
 def fixed_clock(t=NOW):
@@ -328,6 +330,16 @@ def test_release_of_a_pod_already_gone_books_only_up_to_its_last_heartbeat(e):
     clock.now = NOW + timedelta(seconds=1800)
     b.release(e.short, "step failed")
     assert len(e.records.costs) == 1 and float(e.records.costs[0].split("|")[1]) == pytest.approx(600 / 3600.0)
+
+
+def test_a_rental_already_booked_by_the_watchdog_is_not_booked_again(e, monkeypatch):
+    clock = Tick()
+    b = e.broker(clock)
+    r = e.acquire(b)
+    monkeypatch.setattr(b._events, "has_cost_entry", lambda pod_id: pod_id == r.instance.id)
+    clock.now = NOW + timedelta(seconds=1800)
+    b.release(e.short, "clip batch saved")
+    assert e.records.costs == [] and e.leases.released == [r.instance.id]
 
 
 def test_terminate_failure_still_releases_lease_so_watchdog_finishes_the_job(e):

@@ -115,7 +115,44 @@ class PodWatchdog:
             why = self.reason(pod, now)
             if why is not None:
                 actions.append(self._act(pod, why, now))
+        self._close_dead_leases({p.id for p in studio}, now)
         return Report(now, lim.dry_run, True, len(studio), hourly, actions, warnings)
+
+    def _close_dead_leases(self, alive: set[str], now: datetime) -> None:
+        """Closes open leases whose pod the provider no longer lists (it self-stopped, or was killed and nobody closed the lease), so
+        old leases stop showing as open. A lease is left alone while it is young or beating (a pod being created may not be listed yet). A
+        lease the broker owns is closed only after the max lifetime, so a broker that is still on books the rental itself first; if no cost
+        entry names the pod by then, it is booked here from the lease (created to last heartbeat at its rate)."""
+        lim = self._limits
+        try:
+            leases = self._leases.unreleased(self._api.provider())
+        except Exception as e:  # noqa: BLE001 - a failed read only delays the cleanup
+            log.debug("GPU watchdog: could not read open leases: %s", e)
+            return
+        for row in leases:
+            pod_id = row["pod_id"]
+            if pod_id in alive:
+                continue
+            last = row.get("heartbeat_at") or row.get("created_at")
+            if last is None:
+                continue
+            wait = lim.max_runtime_minutes if row.get("owner_id") is not None else max(lim.idle_minutes, lim.lease_grace_minutes)
+            if _minutes(last, now) < wait:
+                continue
+            if lim.dry_run:
+                log.info("GPU watchdog DRY RUN: would close the lease of %s (pod %s no longer exists)", row.get("name"), pod_id)
+                continue
+            try:
+                if row.get("owner_id") is not None and not self._events.has_cost_entry(pod_id):
+                    start = row.get("created_at") or last
+                    hours = max(0.0, int((last - start).total_seconds()) / 3600.0)
+                    rate = float(row.get("hourly_usd") or 0)
+                    gone = Pod(pod_id, row.get("name") or "", "GONE", rate, start, start)
+                    self._events.terminated(self._api.provider(), gone, "pod gone, its rental was never booked", hours, hours * rate)
+                self._leases.release(pod_id)
+                log.info("GPU watchdog: closed the lease of %s (pod %s no longer exists)", row.get("name"), pod_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("GPU watchdog: could not close the lease of pod %s: %s", pod_id, e)
 
     def reason(self, pod: Pod, now: datetime) -> str | None:
         """Why this studio pod must go, or None if it may keep running."""
@@ -157,8 +194,14 @@ class PodWatchdog:
             if booked is not None and (billed_from is None or booked > billed_from):
                 billed_from = booked
             hours = 0.0 if billed_from is None else max(0.0, int((now - billed_from).total_seconds()) / 3600.0)
-            self._events.terminated(provider, pod, reason, hours, hours * pod.cost_per_hr_usd)
-            self._leases.release(pod.id)
+            lease = self._leases.find(pod.id)
+            if lease is not None and lease.released_at is None and lease.owner_id is not None:
+                # The broker rented it for a video or Short: the broker books it when it lets go (with the video and the shares) and
+                # releases the lease then. Booking here too counted the same rental twice (pod m86sfb4ag9edvq, 29 Nov 2026).
+                self._events.left_to_broker(provider, pod, reason, hours, hours * pod.cost_per_hr_usd)
+            else:
+                self._events.terminated(provider, pod, reason, hours, hours * pod.cost_per_hr_usd)
+                self._leases.release(pod.id)
         except Exception as e:  # noqa: BLE001 - the pod is gone; a ledger hiccup must not hide that
             log.warning("GPU watchdog: pod %s terminated but its ledger/evidence row failed: %s", pod.id, e)
         return Action(pod.id, pod.name, reason, True)

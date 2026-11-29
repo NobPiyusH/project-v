@@ -5,12 +5,15 @@ Prices are never config: a pod's hourly rate is read live from the provider's AP
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,12 @@ class RunPodApi:
         raise RuntimeError("RunPod list pods: too many pages")
 
     def terminate(self, pod_id: str) -> None:
-        self._http.delete(f"{self._base}/pods/{quote(pod_id, safe='')}", headers=self._headers()).raise_for_status()
+        """404 means the pod is already gone (it stopped itself, or another caller ended it): that is the wanted end state, not a failure."""
+        resp = self._http.delete(f"{self._base}/pods/{quote(pod_id, safe='')}", headers=self._headers())
+        if resp.status_code == 404:
+            log.info("RunPod pod %s was already gone (404 on terminate)", pod_id)
+            return
+        resp.raise_for_status()
 
     @staticmethod
     def _pod(p: dict[str, Any]) -> Pod:
