@@ -1,6 +1,6 @@
 // Cards for a studio video's production (animatic, story, research) and the shot editor the Storyboard opens.
 import { useState, type ReactNode } from 'react'
-import { api, assetUrl, type Fact, type ImagePolicy, type Production, type ShotRow, type ShotVersion } from '../api'
+import { api, assetUrl, type Fact, type ImagePolicy, type Production, type RedoQuote, type ShotRow, type ShotVersion } from '../api'
 import { usePoll } from '../hooks'
 import { ScriptEditor } from './ScriptEditor'
 import { SourceAssets } from './SourceAssets'
@@ -62,12 +62,14 @@ export function PolicySelect({ value, onChange }: { value: ImagePolicy; onChange
   )
 }
 
-export async function confirmImageRedo(videoId: string, shotIds: string[], policy: ImagePolicy): Promise<boolean> {
+/** The owner's go-ahead on the exact quote: the redo then sends that quote and its revision (null = cancelled). */
+export async function confirmImageRedo(videoId: string, shotIds: string[], policy: ImagePolicy): Promise<RedoQuote | null> {
   const estimate = await api.estimateShots(videoId, shotIds, policy)
-  return window.confirm(`Image redo: ${estimate.shots} shot(s)\n${estimate.description}\nEstimated ₹${estimate.estimatedInr.toFixed(2)}\n${estimate.note}\n\nStart?`)
+  const ok = window.confirm(`Image redo: ${estimate.shots} shot(s)\n${estimate.description}\nEstimated ₹${estimate.estimatedInr.toFixed(2)}\n${estimate.note}\n\nStart?`)
+  return ok ? { revision: estimate.revision, quoteHash: estimate.quoteHash } : null
 }
 
-export function ShotEditor({ videoId, shot, onChange }: { videoId: string; shot: ShotRow; onChange: () => void }) {
+export function ShotEditor({ videoId, shot, revision, onChange }: { videoId: string; shot: ShotRow; revision?: number; onChange: () => void }) {
   const [prompt, setPrompt] = useState(shot.prompt_json.keyframePrompt ?? '')
   const [notes, setNotes] = useState('')
   const [policy, setPolicy] = useState<ImagePolicy>('AUTO')
@@ -102,12 +104,17 @@ export function ShotEditor({ videoId, shot, onChange }: { videoId: string; shot:
       <div className="row">
         <PolicySelect value={policy} onChange={setPolicy} />
         <button className="primary" disabled={busy || redoing} onClick={() => run(async () => {
-          if (!await confirmImageRedo(videoId, [shot.id], policy)) return
-          if (changed) await api.editShotPrompt(shot.id, prompt)
-          await api.redoShots(videoId, [shot.id], notes, policy)
+          // Save first (at the version the owner saw), then quote and redo exactly the saved text.
+          const saved = changed ? (await api.editShotPrompt(shot.id, prompt, revision)).revision : revision
+          const quote = await confirmImageRedo(videoId, [shot.id], policy)
+          if (!quote) return
+          if (saved !== undefined && quote.revision !== undefined && quote.revision !== saved) {
+            throw new Error('This video changed while the estimate was open; check the shot and try again.')
+          }
+          await api.redoShots(videoId, [shot.id], notes, policy, quote)
           setNotes('')
         })}>{redoing ? 'Redoing…' : changed ? 'Save prompt & redo' : 'Redo this shot'}</button>
-        {changed && <button disabled={busy} onClick={() => run(() => api.editShotPrompt(shot.id, prompt))}>Save prompt only</button>}
+        {changed && <button disabled={busy} onClick={() => run(() => api.editShotPrompt(shot.id, prompt, revision))}>Save prompt only</button>}
       </div>
       {error && <p className="error">{error}</p>}
       <FootagePanel videoId={videoId} shot={shot} onChange={onChange} />
@@ -208,7 +215,7 @@ export function StoryCard({ id, p, onChange }: { id: string; p: Production; onCh
         <p className="small muted">Voice recordings are ready for all spoken lines. The Narration stage may show Skipped if they were added later.</p>
       )}
       {p.script && (
-        <ScriptEditor videoId={id} lines={p.script.lines} linesNeedingVoice={p.linesNeedingVoice} onChange={onChange} />
+        <ScriptEditor videoId={id} lines={p.script.lines} linesNeedingVoice={p.linesNeedingVoice} revision={p.revision} onChange={onChange} />
       )}
     </section>
   )

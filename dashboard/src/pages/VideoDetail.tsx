@@ -143,6 +143,7 @@ export function VideoDetail({ id, stages }: { id: string; stages: StageInfo[] })
             {video.budget?.capInr != null && (
               <div className="row"><span className="muted">Video cap</span><span className="grow" /><strong>₹{Number(video.budget.remainingInr).toFixed(0)} left of ₹{Number(video.budget.capInr).toFixed(0)}</strong></div>
             )}
+            <AcceptedCost id={id} />
             {p && <div className="row"><span className="muted">Shots</span><span className="grow" /><strong>{p.shots.length}</strong></div>}
             <div className="row"><span className="muted">Started</span><span className="grow" />{fmtTime(video.created_at)}</div>
             {!finished && (
@@ -474,5 +475,20 @@ export function CostsCard({ video }: { video: Detail }) {
         </table>
       )}
     </section>
+  )
+}
+
+/** Everything spent (rejected takes included) per second of finished video the owner accepted. */
+function AcceptedCost({ id }: { id: string }) {
+  const { data } = usePoll(() => api.videoCost(id), 15000, [id])
+  if (!data) return null
+  const per = data.costPerAcceptedSecondInr
+  return (
+    <div className="row" title="Total spend, failed and rejected takes included, divided by the accepted seconds of finished video">
+      <span className="muted">Cost per accepted second</span><span className="grow" />
+      <strong>{per == null ? 'no accepted video yet' : `₹${Number(per).toFixed(2)}`}</strong>
+      {data.acceptedSeconds != null && <span className="muted">&nbsp;({data.acceptedSeconds.toFixed(1)}s, {data.acceptedFrom})</span>}
+      {data.rejectedTakes > 0 && <span className="muted">&nbsp;· {data.rejectedTakes} rejected take{data.rejectedTakes === 1 ? '' : 's'}</span>}
+    </div>
   )
 }

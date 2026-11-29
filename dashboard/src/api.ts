@@ -155,13 +155,38 @@ export interface Production {
   redoingShots: number
   redoingLines: number
   linesNeedingVoice: number
+  /** Version stamp of the script and shot plan: sent back with every edit and redo; a stale one gets a revision conflict. */
+  revision?: number
 }
+
+/** A paid redo attempt: the same request again (double click, lost reply, refresh) reconnects to the one still running. */
+export interface RedoAttempt { attemptId: string; workflowId: string; take: number; status: string; revision: number; reconnected: boolean }
+
+/** The quote of a paid redo: built from the same revision, provider, model, references and length the run will use. */
+export interface RedoQuote { revision?: number; quoteHash?: string }
+
+/** 409 revision_conflict: the script or shot plan changed after this page loaded it. The message says what to do. */
+export class RevisionConflictError extends Error {
+  revision: number
+  current: unknown
+  constructor(body: { message?: string; revision: number; current?: unknown }) {
+    super(`Not saved: this video changed after you opened it (now version ${body.revision}). The page now shows the current text; `
+      + 'check it and make your change again.')
+    this.name = 'RevisionConflictError'
+    this.revision = body.revision
+    this.current = body.current
+  }
+}
+
+/** One key per click, so a retried request reconnects instead of paying twice. */
+export const newIdempotencyKey = () =>
+  (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
 export interface FootageCandidate { nasaId: string; title: string; description: string; credit: string; date: string; thumbUrl: string; previewUrl: string }
 
 export type ClipKind = 'draft' | 'final'
 
-export interface ClipEstimate { kind: ClipKind; clips: number; gpuSeconds: number; inr: number; usd: number; wallMinutes: number; needsApproval: boolean; summary: string }
+export interface ClipEstimate extends RedoQuote { kind: ClipKind; clips: number; gpuSeconds: number; inr: number; usd: number; wallMinutes: number; needsApproval: boolean; summary: string }
 
 export interface ClipProgressRow { shotId: string; shotNumber?: number; kind: ClipKind; state: string; step?: number; steps?: number; etaSec?: number | null }
 
@@ -172,7 +197,18 @@ export interface ShotVersion { id: string; created_at: string; provider: string;
 
 export const assetUrl = (id: string) => `/api/assets/${id}/content`
 
-const call = <T>(method: string, path: string, body?: unknown) => request<T>(method, `/api${path}`, body)
+const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+  try {
+    return await request<T>(method, `/api${path}`, body)
+  } catch (e) {
+    const text = e instanceof Error ? e.message : ''
+    if (text.startsWith('409') && text.includes('"revision_conflict"')) {
+      const json = text.slice(text.indexOf('{'))
+      try { throw new RevisionConflictError(JSON.parse(json)) } catch (parsed) { if (parsed instanceof RevisionConflictError) throw parsed }
+    }
+    throw e
+  }
+}
 
 /** Studio power (served by the dashboard's own dev server, so it works while the backend is down). */
 export interface StudioStatus { controlPlane: boolean; worker: boolean; busy: string | null; lastOutput: string }
@@ -259,7 +295,9 @@ export const api = {
   setAllModes: (id: string, mode: Mode) => call<void>('PUT', `/videos/${id}/modes`, { mode }),
   clipEstimate: (id: string, kind: ClipKind, shotIds: string[]) =>
     call<ClipEstimate>('GET', `/videos/${id}/clips/estimate?kind=${kind}${shotIds.map((s) => `&shotIds=${s}`).join('')}`),
-  redoClips: (id: string, shotIds: string[], kind: ClipKind) => call<{ workflowId: string }>('POST', `/videos/${id}/clips/redo`, { shotIds, kind }),
+  redoClips: (id: string, shotIds: string[], kind: ClipKind, quote?: RedoQuote) =>
+    call<RedoAttempt>('POST', `/videos/${id}/clips/redo`,
+      { shotIds, kind, revision: quote?.revision ?? null, quoteHash: quote?.quoteHash ?? null, idempotencyKey: newIdempotencyKey() }),
   stopClips: (id: string) => call<void>('POST', `/videos/${id}/clips/stop`),
   clipProgress: (id: string) => call<{ clips: ClipProgressRow[]; finished: boolean }>('GET', `/videos/${id}/clips/progress`),
   setFinalWanted: (shotId: string, wanted: boolean) => call<void>('PUT', `/shots/${shotId}/final-wanted?wanted=${wanted}`),
@@ -271,10 +309,12 @@ export const api = {
   reviewImages: (id: string) => call<{ workflowId: string }>('POST', `/videos/${id}/creative-review`),
   rerun: (id: string, stage: string) => call<{ stages: string[] }>('POST', `/videos/${id}/stages/${stage}/rerun`),
   estimateShots: (id: string, shotIds: string[], policy: ImagePolicy) =>
-    call<{ shots: number; estimatedInr: number; description: string; note: string }>('POST', `/videos/${id}/shots/estimate`, { shotIds, policy }),
-  redoShots: (id: string, shotIds: string[], notes: string, policy: ImagePolicy) =>
-    call<{ workflowId: string }>('POST', `/videos/${id}/shots/redo`, { shotIds, notes: notes || null, policy }),
-  editShotPrompt: (shotId: string, keyframePrompt: string) => call<void>('PUT', `/shots/${shotId}/prompt`, { keyframePrompt }),
+    call<{ shots: number; estimatedInr: number; description: string; note: string } & RedoQuote>('POST', `/videos/${id}/shots/estimate`, { shotIds, policy }),
+  redoShots: (id: string, shotIds: string[], notes: string, policy: ImagePolicy, quote?: RedoQuote) =>
+    call<RedoAttempt>('POST', `/videos/${id}/shots/redo`, { shotIds, notes: notes || null, policy, revision: quote?.revision ?? null,
+      quoteHash: quote?.quoteHash ?? null, idempotencyKey: newIdempotencyKey() }),
+  editShotPrompt: (shotId: string, keyframePrompt: string, revision?: number) =>
+    call<{ revision: number }>('PUT', `/shots/${shotId}/prompt`, { keyframePrompt, revision: revision ?? null }),
   sourceCandidates: (shotId: string) => call<import('./pages/SourceAssets').SourceCandidate[]>('GET', `/shots/${shotId}/source-candidates`),
   sourceStatus: (shotId: string) => call<import('./pages/SourceAssets').SourceStatus[]>('GET', `/shots/${shotId}/sources`),
   uploadReference: async (shotId: string, index: number, file: File, note: string, generated: boolean) => {
@@ -292,10 +332,14 @@ export const api = {
     call<void>('PUT', `/shots/${shotId}/sources/${index}`, { assetId, clearanceNote }),
   shotVersions: (shotId: string) => call<ShotVersion[]>('GET', `/shots/${shotId}/versions`),
   selectKeyframe: (shotId: string, assetId: string) => call<void>('PUT', `/shots/${shotId}/keyframe`, { assetId }),
-  editLine: (id: string, index: number, text: string, spoken?: boolean) =>
-    call<ScriptLine>('PUT', `/videos/${id}/script/lines/${index}`, { text, spoken: spoken ?? null }),
-  redoLines: (id: string, lines: number[], style: string) =>
-    call<{ workflowId: string }>('POST', `/videos/${id}/script/lines/redo`, { lines, style: style || null }),
+  editLine: (id: string, index: number, text: string, spoken?: boolean, revision?: number) =>
+    call<ScriptLine & { revision: number }>('PUT', `/videos/${id}/script/lines/${index}`, { text, spoken: spoken ?? null, revision: revision ?? null }),
+  redoLines: (id: string, lines: number[], style: string, revision?: number) =>
+    call<RedoAttempt>('POST', `/videos/${id}/script/lines/redo`,
+      { lines, style: style || null, revision: revision ?? null, idempotencyKey: newIdempotencyKey() }),
+  /** Spend per accepted second of finished video, and the rejected takes behind it. */
+  videoCost: (id: string) => call<{ totalInr: number | string; acceptedSeconds: number | null; acceptedFrom: string | null
+    costPerAcceptedSecondInr: number | string | null; rejectedTakes: number; rejectedByKind: Record<string, number> }>('GET', `/videos/${id}/cost`),
   selectLineVoice: (id: string, index: number, assetId: string) =>
     call<void>('PUT', `/videos/${id}/script/lines/${index}/voice`, { assetId }),
   pause: (id: string) => call<void>('POST', `/videos/${id}/pause`),

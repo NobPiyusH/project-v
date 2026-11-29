@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { api, assetUrl, type ScriptLine } from '../api'
+import { api, assetUrl, RevisionConflictError, type ScriptLine } from '../api'
 
 /**
  * Script lines with direct editing and per-line voice redo (owner request):
  * edit any line's text, re-voice one or several lines (optionally in a different style), switch takes for free.
  */
-export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
-  videoId: string; lines: ScriptLine[]; linesNeedingVoice: number; onChange: () => void
+export function ScriptEditor({ videoId, lines, linesNeedingVoice, revision, onChange }: {
+  videoId: string; lines: ScriptLine[]; linesNeedingVoice: number; revision?: number; onChange: () => void
 }) {
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [style, setStyle] = useState('')
@@ -21,6 +21,7 @@ export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
       onChange()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      if (e instanceof RevisionConflictError) onChange()  // reload: show the current text the conflict came back with
     } finally {
       setBusy(false)
     }
@@ -38,7 +39,7 @@ export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
       {linesNeedingVoice > 0 && (
         <div className="notice row">
           <span className="grow">{linesNeedingVoice} edited line{linesNeedingVoice > 1 ? 's' : ''} still {linesNeedingVoice > 1 ? 'have' : 'has'} the old voice.</span>
-          <button className="primary" disabled={busy} onClick={() => run(() => api.redoLines(videoId, needing, ''))}>
+          <button className="primary" disabled={busy} onClick={() => run(() => api.redoLines(videoId, needing, '', revision))}>
             Re-voice edited lines (~₹0.5 each)
           </button>
         </div>
@@ -50,7 +51,7 @@ export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
             placeholder="Optional reading style, e.g. 'slower and more hushed' (leave empty to keep the current style)" />
           <div className="row">
             <button className="primary" disabled={busy} onClick={() => run(async () => {
-              await api.redoLines(videoId, [...selected], style)
+              await api.redoLines(videoId, [...selected], style, revision)
               setSelected(new Set())
               setStyle('')
             })}>{busy ? 'Starting…' : 'Re-voice selected'}</button>
@@ -61,7 +62,7 @@ export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
       {error && <p className="error">{error}</p>}
       <ol className="script">
         {lines.map((l) => (
-          <LineRow key={l.index} videoId={videoId} line={l} selected={selected.has(l.index)} busy={busy}
+          <LineRow key={l.index} videoId={videoId} line={l} selected={selected.has(l.index)} busy={busy} revision={revision}
             onToggle={() => toggle(l.index)} run={run} />
         ))}
       </ol>
@@ -69,21 +70,22 @@ export function ScriptEditor({ videoId, lines, linesNeedingVoice, onChange }: {
   )
 }
 
-function LineRow({ videoId, line, selected, busy, onToggle, run }: {
-  videoId: string; line: ScriptLine; selected: boolean; busy: boolean; onToggle: () => void
+function LineRow({ videoId, line, selected, busy, revision, onToggle, run }: {
+  videoId: string; line: ScriptLine; selected: boolean; busy: boolean; revision?: number; onToggle: () => void
   run: (fn: () => Promise<unknown>) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(line.text)
   const [spoken, setSpoken] = useState(line.spoken)
   const [showTakes, setShowTakes] = useState(false)
+  const [basedOn, setBasedOn] = useState<number | undefined>(revision)  // the version the owner opened the editor on
   const redoing = line.voiceStatus === 'REDOING'
   const versions = line.audioVersions ?? []
   const changed = text.trim() !== line.text || spoken !== line.spoken
 
   const save = (revoice: boolean) => run(async () => {
-    await api.editLine(videoId, line.index, text, spoken)
-    if (revoice && spoken) await api.redoLines(videoId, [line.index], '')
+    const saved = await api.editLine(videoId, line.index, text, spoken, basedOn)
+    if (revoice && spoken) await api.redoLines(videoId, [line.index], '', saved.revision)
     setEditing(false)
   })
 
@@ -116,10 +118,10 @@ function LineRow({ videoId, line, selected, busy, onToggle, run }: {
             {line.voiceStatus === 'IMPERFECT' && <span className="badge b-warn" title={line.check ?? ''}>Voice check: imperfect</span>}
             {line.voiceStatus === 'FAILED' && <span className="badge b-bad" title={line.check ?? ''}>Re-voice failed</span>}
             {line.edited && <span className="muted" title={line.originalText ? `Original: ${line.originalText}` : ''}>edited by you</span>}
-            {!editing && <button className="small" style={{ padding: '2px 8px' }} onClick={() => { setText(line.text); setSpoken(line.spoken); setEditing(true) }}>Edit</button>}
+            {!editing && <button className="small" style={{ padding: '2px 8px' }} onClick={() => { setText(line.text); setSpoken(line.spoken); setBasedOn(revision); setEditing(true) }}>Edit</button>}
             {line.spoken && !editing && (
               <button className="small" style={{ padding: '2px 8px' }} disabled={busy || redoing}
-                onClick={() => run(() => api.redoLines(videoId, [line.index], ''))}>Re-voice</button>
+                onClick={() => run(() => api.redoLines(videoId, [line.index], '', revision))}>Re-voice</button>
             )}
             {versions.length > 1 && (
               <button className="small" style={{ padding: '2px 8px' }} onClick={() => setShowTakes((s) => !s)}>

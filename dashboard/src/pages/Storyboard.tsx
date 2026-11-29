@@ -69,7 +69,7 @@ export function Storyboard({ id, p, vertical, onChange }: { id: string; p: Produ
     const est = await api.clipEstimate(id, kind, ids)
     if (est.clips === 0) throw new Error(`None of these shots can get a ${kind} clip yet.`)
     if (!window.confirm(`${est.summary}\n\nStart?`)) return
-    await api.redoClips(id, ids, kind)
+    await api.redoClips(id, ids, kind, est)
     setSelected(new Set())
   })
   const toggle = (shotId: string) => setSelected((cur) => {
@@ -131,8 +131,9 @@ export function Storyboard({ id, p, vertical, onChange }: { id: string; p: Produ
             <div className="row">
               <PolicySelect value={policy} onChange={setPolicy} />
               <button disabled={busy} onClick={() => act(async () => {
-                if (!await confirmImageRedo(id, [...selected], policy)) return
-                await api.redoShots(id, [...selected], notes, policy)
+                const quote = await confirmImageRedo(id, [...selected], policy)
+                if (!quote) return
+                await api.redoShots(id, [...selected], notes, policy, quote)
                 setSelected(new Set())
                 setNotes('')
               })}>Redo images</button>
@@ -260,7 +261,7 @@ function ShotPanel(props: {
         </div>
       )}
 
-      <ShotEditor videoId={props.videoId} shot={s} onChange={props.onChange} />
+      <ShotEditor videoId={props.videoId} shot={s} revision={p.revision} onChange={props.onChange} />
       <div className="muted small"><span className="kbd">←</span> <span className="kbd">→</span> move between shots · <span className="kbd">Esc</span> closes</div>
     </aside>
   )

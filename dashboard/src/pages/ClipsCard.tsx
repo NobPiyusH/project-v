@@ -47,7 +47,7 @@ export function ClipsCard({ id, p, onChange }: { id: string; p: Production; onCh
     const est = await api.clipEstimate(id, kind, [...selected])
     if (est.clips === 0) throw new Error('None of the selected shots can get a ' + kind + ' clip yet.')
     if (!window.confirm(`${est.summary}\n\nStart?`)) return
-    await api.redoClips(id, [...selected], kind)
+    await api.redoClips(id, [...selected], kind, est)
     setSelected(new Set())
   })
 
