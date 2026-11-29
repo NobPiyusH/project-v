@@ -1,0 +1,93 @@
+{
+  "plan_version": "2.0",
+  "title": "Motion test: real life (V1)",
+  "video": {
+    "title": "Motion test: real life (V1)",
+    "summary": "Bench test of the V1 sampler on everyday actions, not for publishing.",
+    "format": "short",
+    "durationSec": 10,
+    "aspectRatio": "9:16",
+    "outputResolution": "1080p",
+    "stylePreset": "shorts_punchy",
+    "tone": "neutral",
+    "language": "en",
+    "needsResearch": false,
+    "narration": "none",
+    "voice": "none",
+    "music": "none",
+    "soundDesign": false,
+    "visualTypes": [
+      "ai_video"
+    ],
+    "shortsCount": 0,
+    "mustInclude": [],
+    "rationale": "Motion test, 29 Nov 2026."
+  },
+  "generation": {
+    "width": 720,
+    "height": 1280,
+    "cameraPresets": [
+      "slow_push",
+      "slow_push"
+    ]
+  },
+  "scenes": [
+    {
+      "title": "Tea",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of a home kitchen in warm morning light, side view of a man in his forties holding a steel kettle tilted over a clear glass on the counter, the glass empty, steam at the kettle spout, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The man",
+            "action": "pours hot tea from the kettle into the glass",
+            "startState": "the glass is empty",
+            "endState": "the glass is full of amber tea, steam rising"
+          },
+          "motionPrompt": "The man pours a steady stream of hot amber tea from the kettle into the clear glass; the glass fills up from the bottom and steam rises from it. His hand and the kettle move naturally. Gentle slow push-in. Realistic natural motion.",
+          "motion": {
+            "highSteps": 4,
+            "lowSteps": 2,
+            "highCfg": 3.5,
+            "highLora": 0.6,
+            "shift": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "title": "Umbrella",
+      "lengthSec": 5,
+      "beats": [
+        {
+          "prompt": "Vertical photorealistic photograph of a city pavement at the start of light rain, side view of a young woman holding a closed black umbrella, first raindrops on the pavement, shop windows behind her, no text.",
+          "startSec": 0,
+          "durationSec": 5,
+          "visibleEvent": {
+            "subject": "The woman",
+            "action": "opens her umbrella as the rain starts",
+            "startState": "holding a closed umbrella in light rain",
+            "endState": "standing under the open umbrella, rain bouncing off it"
+          },
+          "motionPrompt": "The woman lifts her closed black umbrella and pushes it open above her head; the canopy spreads out and raindrops bounce off it and splash on the wet pavement. Gentle slow push-in. Realistic natural motion.",
+          "motion": {
+            "highSteps": 4,
+            "lowSteps": 2,
+            "highCfg": 3.5,
+            "highLora": 0.6,
+            "shift": 5.0
+          }
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "text": "Motion test.",
+      "spoken": false,
+      "beat": 1
+    }
+  ]
+}
