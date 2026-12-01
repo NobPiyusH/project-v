@@ -1,7 +1,8 @@
 """The owner's YouTube sign-in, kept in a git-ignored file (never in logs).
 
-The file holds the OAuth client id/secret and the refresh token that ``python -m workers.youtube.auth`` saved. Only
-the upload scope is granted: the studio can upload videos to the owner's channel, nothing else.
+The file holds the OAuth client id/secret and the refresh token that ``python -m workers.youtube.auth`` saved. The
+full ``youtube`` scope is granted (owner's choice, 1 Dec 2026): the studio can upload, read and edit videos on the
+owner's channel (set privacy, read/update metadata, delete), not just upload.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 TOKEN_URI = "https://oauth2.googleapis.com/token"
-SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+SCOPE = "https://www.googleapis.com/auth/youtube"
 
 
 def token_path() -> Path:
